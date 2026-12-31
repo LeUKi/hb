@@ -26,7 +26,7 @@ import { Bone, ResultLoad, resultOf } from "../../page/page-state";
 import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
 import { MoreLink } from "../../ui/button-link";
-import { Field, Switch, TextInput } from "../../ui/field";
+import { ChoiceCards, Field, Switch, TextInput } from "../../ui/field";
 import { fishText } from "../../ui/fish";
 import { MorphLabel } from "../../ui/morph-label";
 import { Reveal, RevealInline } from "../../ui/reveal";
@@ -61,9 +61,14 @@ export function useUnsaved(on: boolean) {
 type Value = boolean | number;
 type Typed = boolean | string;
 
-/** A setting: a switch, a whole number, or an amount typed in 🐟. */
+/** A setting: a switch, one of a few, a whole number, or an amount in 🐟. */
 export type SettingField<K extends string> = { key: K; label: string } & (
   | { kind: "switch" }
+  /** Kept as the number of the one chosen. */
+  | {
+      kind: "choice";
+      options: readonly { title: string; description: string }[];
+    }
   | {
       kind: "whole" | "fish";
       suffix: string;
@@ -75,12 +80,19 @@ export type SettingField<K extends string> = { key: K; label: string } & (
 
 type Settings<K extends string> = Record<K, Value> & { version: number };
 
-/** A saved value; a switch a server before it does not send is off. */
+/**
+ * A saved value; one a server before it does not send is off, or the first
+ * of a few.
+ */
 const savedAt = <K extends string>(
   settings: Settings<K>,
   field: SettingField<K>,
 ) =>
-  field.kind === "switch" ? settings[field.key] === true : settings[field.key];
+  field.kind === "switch"
+    ? settings[field.key] === true
+    : field.kind === "choice"
+      ? (settings[field.key] ?? 0)
+      : settings[field.key];
 
 function typedOf(field: SettingField<string>, value: Value): Typed {
   if (field.kind === "switch") return value === true;
@@ -90,6 +102,7 @@ function typedOf(field: SettingField<string>, value: Value): Typed {
 /** What was typed as a value, or null while it is not one. */
 function readTyped(field: SettingField<string>, typed: Typed): Value | null {
   if (field.kind === "switch") return typed === true;
+  if (field.kind === "choice") return Number(typed);
   const text = ungroupDigits(String(typed).trim());
   const value =
     field.kind === "fish"
@@ -105,12 +118,14 @@ function readTyped(field: SettingField<string>, typed: Typed): Value | null {
 /** A value in words: 开, 12%, 5 秒, 500.00 🐟. */
 function inWords(field: SettingField<string>, value: Value) {
   if (field.kind === "switch") return value ? "开" : "关";
+  if (field.kind === "choice")
+    return field.options[Number(value)]?.title ?? String(value);
   if (field.suffix === "%") return `${value}%`;
   return `${field.kind === "fish" ? fishText(Number(value)) : formatCount(Number(value))} ${field.suffix}`;
 }
 
 function rangeWords(field: SettingField<string>) {
-  if (field.kind === "switch") return "";
+  if (field.kind === "switch" || field.kind === "choice") return "";
   return field.kind === "fish"
     ? `请填 ${fishText(field.min)}–${fishText(field.max)}，最多两位小数`
     : `请填 ${formatCount(field.min)}–${formatCount(field.max)} 的整数`;
@@ -513,6 +528,32 @@ export function SettingSwitch<K extends string>({
   );
 }
 
+/** One of a few, each with a line on what it lets through. */
+export function SettingChoice<K extends string>({
+  form,
+  name,
+}: {
+  form: SettingsForm<K>;
+  name: K;
+}) {
+  const field = form.field(name);
+  if (field?.kind !== "choice") return null;
+  return (
+    <Field label={field.label}>
+      <ChoiceCards
+        label={field.label}
+        columns={field.options.length === 4 ? 4 : 2}
+        value={String(form.typed(name))}
+        options={field.options.map((option, index) => ({
+          value: String(index),
+          ...option,
+        }))}
+        onChange={(value) => form.set(name, value)}
+      />
+    </Field>
+  );
+}
+
 /** One number, with its bounds said under it once it is out of them. */
 export function SettingInput<K extends string>({
   form,
@@ -523,7 +564,7 @@ export function SettingInput<K extends string>({
 }) {
   const id = useId();
   const field = form.field(name);
-  if (!field || field.kind === "switch") return null;
+  if (!field || field.kind === "switch" || field.kind === "choice") return null;
   const problem = form.problem(name);
   return (
     <Field

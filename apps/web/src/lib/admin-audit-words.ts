@@ -7,6 +7,7 @@ import {
   type AdminAuditValue,
   type AdminSettingKind,
   formatCount,
+  JUDGE_HOOKS_LEVELS,
 } from "@hb/contracts";
 import { pointsEventLine } from "./points-words";
 import { fullAmount } from "./units";
@@ -37,6 +38,7 @@ const values: Record<string, (value: Value) => string> = {
   dailyDeployLimit: unit("次"),
   dailyDeployLimitPlus: unit("次"),
   monthlyLimit: unit("份"),
+  hooksLevel: (value) => JUDGE_HOOKS_LEVELS[Number(value)] ?? String(value),
   weeklyShares: unit("份"),
   weeklySharesPlus: unit("份"),
   smallShares: unit("份"),

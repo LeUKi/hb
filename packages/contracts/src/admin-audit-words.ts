@@ -110,6 +110,14 @@ export const ADMIN_SETTING_LABELS: Record<
   points_settings: { enabled: "三方积分红包" },
 };
 
+/** 判定器新写法's levels (`hooksLevel`), each at its own number. */
+export const JUDGE_HOOKS_LEVELS = [
+  "关",
+  "只有站长",
+  "大家能用",
+  "全部开放",
+] as const;
+
 /** 补加 and 扣回, as the 🐟额 page says them. */
 export const ADMIN_BALANCE_MOVES = { add: "补加", deduct: "扣回" } as const;
 

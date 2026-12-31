@@ -1,5 +1,5 @@
 import type { AdminJudgeUsage, AdminLifecycle } from "@hb/contracts";
-import { formatCount } from "@hb/contracts";
+import { formatCount, JUDGE_HOOKS_LEVELS } from "@hb/contracts";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
@@ -31,6 +31,7 @@ import { AdminFrame, DetailPart } from "./admin-frame";
 import { JudgeCuration } from "./admin-judge-curation";
 import {
   RecentChanges,
+  SettingChoice,
   type SettingField,
   SettingInput,
   SettingInputs,
@@ -389,10 +390,27 @@ function Who({ usage }: { usage: AdminJudgeUsage }) {
   );
 }
 
+/** Who may use the 新写法 at each level (docs/judge-hooks-design.md §9). */
+const HOOKS_LEVELS = [
+  "新写法的判定器不能部署、不能开放",
+  "只有站长能部署、能开放",
+  "站长能部署，所有人都能用它开放红包",
+  "所有人都能部署、能开放",
+];
+
 /** 设置's fields, named as 操作记录 names them. */
 const FIELDS = [
   { kind: "switch", key: "enabled", label: "代码判定红包" },
   { kind: "switch", key: "networkEnabled", label: "代码判定联网" },
+  {
+    kind: "choice",
+    key: "hooksLevel",
+    label: "判定器新写法",
+    options: JUDGE_HOOKS_LEVELS.map((title, level) => ({
+      title,
+      description: HOOKS_LEVELS[level] ?? "",
+    })),
+  },
   {
     kind: "whole",
     key: "dailyOpenLimit",
@@ -441,8 +459,9 @@ const FIELDS = [
 ] as const satisfies readonly SettingField<string>[];
 
 /**
- * 设置: 代码判定红包's and 联网's switches, 每人每天最多开放几个, 每人每天
- * 部署几次 (each with PLUS's) and 每月判定器上限, saved as 网站设置's groups
+ * 设置: 代码判定红包's and 联网's switches, how far the 新写法 is open,
+ * 每人每天最多开放几个, 每人每天部署几次 (each with PLUS's) and
+ * 每月判定器上限, saved as 网站设置's groups
  * are: against the version typing started from, so a save made elsewhere
  * meanwhile comes back as a conflict, keeping what was typed.
  */
@@ -474,8 +493,9 @@ function JudgeSettingsSection({ data }: { data: JudgeSettingsResponse }) {
           description="关着时联网的判定器不能部署、不能开放；已经开放的照常领。"
           waiting={!form.now("enabled") && "代码判定红包关着，现在用不到。"}
         />
+        <SettingChoice form={form} name="hooksLevel" />
         <SettingInputs>
-          {FIELDS.slice(2).map(({ key }) => (
+          {FIELDS.slice(3).map(({ key }) => (
             <SettingInput key={key} form={form} name={key} />
           ))}
         </SettingInputs>

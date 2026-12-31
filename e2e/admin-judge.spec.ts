@@ -206,6 +206,7 @@ async function mockSettings(page: Page) {
     dailyDeployLimit: 10,
     dailyDeployLimitPlus: 10,
     monthlyLimit: 1000,
+    hooksLevel: 0,
   };
   let settings: JudgeSettings = {
     ...values,
@@ -683,6 +684,7 @@ test.describe("网站管理 · 判定器", () => {
       dailyDeployLimit: 20,
       dailyDeployLimitPlus: 10,
       monthlyLimit: 2000,
+      hooksLevel: 0,
     });
     await expect(
       page.getByText("每月判定器上限 1,000 份 → 2,000 份", { exact: true }),
@@ -705,6 +707,28 @@ test.describe("网站管理 · 判定器", () => {
     await page.getByRole("button", { name: "保存设置" }).click();
     await expect(shown(page, "已保存，马上生效")).toBeVisible();
     expect(settings.sent.at(-1)).toMatchObject({ networkEnabled: true });
+  });
+
+  test("设置：判定器新写法分四档，默认关；选一档写清楚谁能用，存下来记进最近改过", async ({
+    page,
+  }) => {
+    const settings = await mockSettings(page);
+    await openApp(page, "/admin/judge?part=settings");
+    const levels = page.getByRole("group", { name: "判定器新写法" });
+    await expect(levels.getByRole("button")).toHaveCount(4);
+    await expect(levels.getByRole("button", { pressed: true })).toContainText(
+      "新写法的判定器不能部署、不能开放",
+    );
+    await levels.getByRole("button", { name: "大家能用" }).click();
+    await expect(
+      shown(page, "改了 1 项：判定器新写法 关 → 大家能用"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "保存设置" }).click();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
+    expect(settings.sent.at(-1)).toMatchObject({ hooksLevel: 2 });
+    await expect(
+      page.getByText("判定器新写法 关 → 大家能用", { exact: true }),
+    ).toBeVisible();
   });
 
   test("精选：上移、下移、移出；默认自动用最新版，能固定在一版、再改回来；按编号或地址查找后选入；已撤下的能恢复", async ({
