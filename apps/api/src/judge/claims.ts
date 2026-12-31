@@ -210,15 +210,18 @@ export async function admitCodeClaim(
 }
 
 /**
- * Whether one that failed counts towards the pause. The sender's own in a
- * 封票红包 does not (docs/judge-wake-design.md §5): paused, it is theirs to
- * end early, which shows them what everyone submitted.
+ * Whether one that failed counts towards the pause. The sender's own does not
+ * where a pause would be in their favour: in a 封票红包 (docs/judge-wake-
+ * design.md §5), theirs to end early then, which shows them what everyone
+ * submitted; and with onHongbaoEnd, which does not run once it is paused.
  */
 export const countsToPause = (
-  row: Pick<JudgeRow, "sealed">,
+  row: Pick<JudgeRow, "sealed" | "hooks">,
   sender: string,
   userId: string,
-) => !row.sealed || userId !== sender;
+) =>
+  userId !== sender ||
+  !(row.sealed || hooksOf(row)?.names.includes("onHongbaoEnd"));
 
 /**
  * The code failed this judgment: noted for its sender, and the fifth in a

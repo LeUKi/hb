@@ -825,6 +825,21 @@ describe("等着的时候", () => {
   });
 });
 
+it("gives its pool to its players though its sender's own submissions failed", async () => {
+  const [one, two] = [await actor(), await actor()];
+  const id = await opened(
+    "return { players: players.slice(0, 2).map(({ id }) => ({ id, add: 50 })) };",
+  );
+  for (const user of [one, two, author])
+    expect((await join(id, user)).status).toBe(200);
+  for (let n = 0; n < 5; n += 1)
+    expect((await submit(id, author, "boom")).error?.code).toBe("JUDGE_FAILED");
+  expect(await code(id)).toMatchObject({ failures_in_row: 0, paused_at: null });
+  await ends(id);
+  await done(id);
+  expect(await amounts(id)).toEqual([50, 50, 0]);
+});
+
 it("has the database keep it to once, and to its place", async () => {
   const id = await opened(GIVES);
   await join(id, await actor());
