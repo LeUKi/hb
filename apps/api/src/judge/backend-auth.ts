@@ -185,22 +185,24 @@ const decoded = (part: string | undefined) => {
   }
 };
 
+/** What a token was signed by and for: the event, and its body if it says. */
+export type BackendToken = {
+  /** The key's thumbprint. */
+  key: string;
+  eventId: unknown;
+  digest: unknown;
+};
+
 /**
- * Checks a request's token: from `backend`, for this site, this 红包, this
- * event and (`digest`) this body, in time and signed by one of its keys.
- * Everything that costs nothing first. The key's thumbprint.
+ * Checks a request's token: from `backend`, for this site and this 红包, in
+ * time and signed by one of its keys. Everything that costs nothing first.
+ * What else it names is matched after (tokenIsFor), the body read by then.
  */
 export async function checkBackendToken(
   env: ApiBindings,
   authorization: string | undefined,
-  expected: {
-    backend: string;
-    site: string;
-    activityId: string;
-    eventId: string;
-    digest: string | null;
-  },
-): Promise<string> {
+  expected: { backend: string; site: string; activityId: string },
+): Promise<BackendToken> {
   const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/.exec(
     authorization?.trim() ?? "",
   )?.[1];
@@ -218,8 +220,6 @@ export async function checkBackendToken(
     throw refusedToken(`aud 要是 ${expected.site}，只写这一个`);
   if (claims.hongbao !== expected.activityId)
     throw refusedToken("hongbao 要是这个红包的 id");
-  if (claims.jti !== expected.eventId)
-    throw refusedToken("jti 要和事件的 id 一样");
   const now = Date.now() / 1000;
   const { iat, exp } = claims;
   if (typeof iat !== "number" || typeof exp !== "number")
@@ -229,8 +229,6 @@ export async function checkBackendToken(
   if (exp <= now - SKEW_SECONDS) throw refusedToken("令牌过期了，重新签一张");
   if (iat > now + SKEW_SECONDS)
     throw refusedToken("iat 在将来，后端的时钟快了");
-  if (expected.digest !== null && claims.body !== expected.digest)
-    throw refusedToken("body 要是请求内容的 SHA-256（base64url）");
   const kid = typeof header.kid === "string" ? header.kid : null;
   const named = (keys: BackendKey[]) =>
     kid === null ? keys : keys.filter((key) => key.kid === kid);
@@ -258,8 +256,23 @@ export async function checkBackendToken(
   }
   for (const key of candidates)
     if (await verifies(key, signed, encoder.encode(`${head}.${payload}`)))
-      return key.thumbprint;
+      return {
+        key: key.thumbprint,
+        eventId: claims.jti,
+        digest: claims.body,
+      };
   throw refusedToken("签名和公钥对不上");
+}
+
+/** Whether a token goes with this event and (`digest`) this body: else 401. */
+export function tokenIsFor(
+  token: BackendToken,
+  eventId: string,
+  digest: string | null,
+) {
+  if (token.eventId !== eventId) throw refusedToken("jti 要和事件的 id 一样");
+  if (digest !== null && token.digest !== digest)
+    throw refusedToken("body 要是请求内容的 SHA-256（base64url）");
 }
 
 async function verifies(

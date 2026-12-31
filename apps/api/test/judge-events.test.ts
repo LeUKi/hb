@@ -78,9 +78,6 @@ describe("签名", () => {
       [{ aud: "https://other.example.com" }, "aud"],
       [{ aud: [origin] }, "aud"],
       [{ hongbao: crypto.randomUUID() }, "hongbao"],
-      [{ jti: "b" }, "jti"],
-      [{ body: await digest(`${body} `) }, "SHA-256"],
-      [{ body: undefined }, "SHA-256"],
       [{ exp: now + 3600 }, "60 秒"],
       [{ iat: now - 200, exp: now - 140 }, "过期"],
       [{ iat: now + 200, exp: now + 260 }, "将来"],
@@ -97,6 +94,13 @@ describe("签名", () => {
     );
     // None of these asked its keys: what is wrong with them says so itself.
     expect(site.asked).toBe(0);
+    // What it was signed for is matched once it is known to be its own.
+    for (const [change, why] of [
+      [{ jti: "b" }, "jti"],
+      [{ body: await digest(`${body} `) }, "SHA-256"],
+      [{ body: undefined }, "SHA-256"],
+    ] as const)
+      await refused(await signed(site, id, "a", body, change), why);
     const other = await site.newKey("1");
     await refused(
       await signed({ ...site, key: other }, id, "a", body),
@@ -385,6 +389,56 @@ describe("收件", () => {
       data: null,
     });
   });
+});
+
+it("answers a backend however many others ask from the same address", async () => {
+  const site = await server();
+  const { id } = await opened(site, 0);
+  const counts = new Map<string, number>();
+  const limited = {
+    ...bindings,
+    BACKEND_CALLS: {
+      limit: async ({ key }: { key: string }) => {
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        return { success: count <= 3 };
+      },
+    },
+  } as ApiBindings;
+  const from = async (address: string, token: string | null, body: string) => {
+    const { status } = await app.request(
+      `${origin}/api/hongbao/${id}/events`,
+      {
+        method: "POST",
+        headers: {
+          "CF-Connecting-IP": address,
+          ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
+        },
+        body,
+      },
+      limited,
+    );
+    return status;
+  };
+  const event = (name: string) => JSON.stringify({ id: name, type: "t" });
+  const own = (name: string) => signed(site, id, name, event(name));
+  const strangers = await signed(
+    { ...site, key: await site.newKey("1") },
+    id,
+    "a",
+    event("a"),
+  );
+  for (const status of [401, 401, 401, 429, 429])
+    expect(await from("2001:db8::1", null, event("a"))).toBe(status);
+  // Whoever signs with a key that is not its backend's is one of those.
+  expect(await from("2001:db8::1", strangers, event("a"))).toBe(429);
+  expect(await from("2001:db8::2", strangers, event("a"))).toBe(401);
+  // Its backend has so many of its own.
+  expect(await from("2001:db8::1", await own("a"), event("a"))).toBe(202);
+  await over(site, id, "a");
+  for (const status of [200, 200, 429])
+    expect(await from("2001:db8::1", await own("a"), event("a"))).toBe(status);
+  expect(await from("2001:db8::2", await own("a"), event("a"))).toBe(200);
 });
 
 describe("针对玩家的事件", () => {

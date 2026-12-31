@@ -7,7 +7,12 @@ import { ActivityError, activityNotFound } from "../activities/errors";
 import { RateLimitedError } from "../balance/errors";
 import type { ApiContext } from "../env";
 import { activityObject } from "../runtime/objects";
-import { bodyDigest, checkBackendToken } from "./backend-auth";
+import {
+  type BackendToken,
+  bodyDigest,
+  checkBackendToken,
+  tokenIsFor,
+} from "./backend-auth";
 import {
   EVENT_LIMITS,
   type EventBody,
@@ -21,18 +26,6 @@ import { hooksOf } from "./storage";
 type EventContext = Context<ApiContext>;
 
 const HONGBAO_ID = /^[a-f0-9-]{36}$/;
-
-/**
- * Before anything is read: so many a minute from one address for one 红包.
- * Not by the address alone, which every server on Workers shares.
- */
-async function limited(c: EventContext, activityId: string) {
-  const address = c.req.header("CF-Connecting-IP") ?? "";
-  const outcome = await c.env.BACKEND_CALLS?.limit({
-    key: `${address}:${activityId}`,
-  });
-  if (outcome && !outcome.success) throw new RateLimitedError(60);
-}
 
 /** The backend an opened 红包 takes events from, and the hooks it has. */
 async function backendOf(c: EventContext, activityId: string) {
@@ -56,6 +49,37 @@ async function backendOf(c: EventContext, activityId: string) {
 const siteOf = (c: EventContext) =>
   c.env.APP_ORIGIN || new URL(c.req.url).origin;
 
+/**
+ * Who asks, before anything they sent is read: so many a minute from one
+ * address for one 红包, those its backend signed counted apart. Every server
+ * on Workers comes from the same address, so past what others sent from there
+ * one with a token is still told by its signature; one without is not.
+ */
+async function caller(c: EventContext, activityId: string) {
+  const address = c.req.header("CF-Connecting-IP") ?? "";
+  const takes = async (key: string) =>
+    (await c.env.BACKEND_CALLS?.limit({ key }))?.success ?? true;
+  const authorization = c.req.header("Authorization");
+  const free = await takes(`${address}:${activityId}`);
+  if (!free && !authorization) throw new RateLimitedError(60);
+  const { backend, names } = await backendOf(c, activityId);
+  let token: BackendToken;
+  try {
+    token = await checkBackendToken(c.env, authorization, {
+      backend,
+      site: siteOf(c),
+      activityId,
+    });
+  } catch (error) {
+    if (!free && error instanceof ActivityError && error.status === 401)
+      throw new RateLimitedError(60);
+    throw error;
+  }
+  if (!(await takes(`${address}:${activityId}:signed`)))
+    throw new RateLimitedError(60);
+  return { backend, names, token };
+}
+
 async function answer(c: EventContext, activityId: string, eventId: string) {
   const status = await eventStatus(c.env, activityId, eventId);
   if (!status)
@@ -71,8 +95,7 @@ export const eventRoutes = new Hono<ApiContext>()
   .post("/hongbao/:id/events", async (c) => {
     c.header("Cache-Control", "no-store");
     const id = c.req.param("id").toLowerCase();
-    await limited(c, id);
-    const { backend, names } = await backendOf(c, id);
+    const { backend, names, token } = await caller(c, id);
     const bytes = await readUpTo(c.req.raw, EVENT_LIMITS.itemsBytes);
     if (bytes === null)
       throw new ActivityError(
@@ -82,13 +105,7 @@ export const eventRoutes = new Hono<ApiContext>()
       );
     const event: EventBody = readEventBody(new TextDecoder().decode(bytes));
     const digest = await bodyDigest(bytes);
-    const key = await checkBackendToken(c.env, c.req.header("Authorization"), {
-      backend,
-      site: siteOf(c),
-      activityId: id,
-      eventId: event.id,
-      digest,
-    });
+    tokenIsFor(token, event.id, digest);
     const hook =
       event.kind === "users" ? "onBackendUserEvent" : "onBackendEvent";
     if (!names.includes(hook))
@@ -102,7 +119,12 @@ export const eventRoutes = new Hono<ApiContext>()
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...event, origin: backend, key, digest }),
+        body: JSON.stringify({
+          ...event,
+          origin: backend,
+          key: token.key,
+          digest,
+        }),
       },
     );
     if (!response.ok) {
@@ -119,20 +141,13 @@ export const eventRoutes = new Hono<ApiContext>()
     c.header("Cache-Control", "no-store");
     const id = c.req.param("id").toLowerCase();
     const eventId = c.req.param("eventId");
-    await limited(c, id);
+    const { token } = await caller(c, id);
     if (!isEventId(eventId))
       throw new ActivityError(
         400,
         "EVENT_INVALID",
         "事件的编号要是 1–64 个字母、数字、点、下划线或短横线。",
       );
-    const { backend } = await backendOf(c, id);
-    await checkBackendToken(c.env, c.req.header("Authorization"), {
-      backend,
-      site: siteOf(c),
-      activityId: id,
-      eventId,
-      digest: null,
-    });
+    tokenIsFor(token, eventId, null);
     return answer(c, id, eventId);
   });
