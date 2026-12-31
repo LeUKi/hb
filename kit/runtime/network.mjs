@@ -335,6 +335,9 @@ export const HOOK_REASONS = Object.freeze({
   notHere: "这个 hook 不能联网（network 里的 only 没有写它）",
 });
 
+/** Run while the 红包 is being opened, when it has no way out yet. */
+const OPENING = "onHongbaoOpen";
+
 /**
  * `network` in a judge.js with `hooks` (the names it exports): as
  * readNetwork reads it, and `only`, for each entry the hooks that may ask it
@@ -360,6 +363,8 @@ export function readHookNetwork(value, hooks) {
         problems.push(
           `${where}里的 ${unknown.join("、")} 不是这份代码导出的 hook`,
         );
+      else if (named.includes(OPENING))
+        problems.push(`${where}不能写 ${OPENING}：红包开放时不能联网`);
     }
     only.push(Array.isArray(named) ? [...new Set(named)] : null);
     return rest;
@@ -371,13 +376,14 @@ export function readHookNetwork(value, hooks) {
 
 /**
  * What each hook may ask in one 红包: `{ hook: addresses }`, as
- * resolveNetwork resolves them, a hook that may ask nothing left out. Null
- * when none may.
+ * resolveNetwork resolves them, a hook that may ask nothing left out, as
+ * onHongbaoOpen always is. Null when none may.
  */
 export function resolveHookNetwork(list, only, hooks, values) {
   if (!Array.isArray(list)) return null;
   const online = {};
   for (const hook of hooks) {
+    if (hook === OPENING) continue;
     const addresses = resolveNetwork(
       list.filter((_, index) => !only[index] || only[index].includes(hook)),
       values,

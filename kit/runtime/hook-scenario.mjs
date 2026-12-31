@@ -8,6 +8,7 @@ import {
   HOOK_LIMITS,
   HOOKS,
   hookPeopleProblem,
+  hookTimersProblem,
   keptReminders,
   moveHookMoney,
   readHookAnswer,
@@ -224,13 +225,16 @@ function revealed(scenario, asked) {
 
 /**
  * Why a well written answer still may not be taken: someone who may not be
- * named, too many timers, a param that has no rows to show. In words, or null.
+ * named, a time nothing would run at, too many timers, a param that has no
+ * rows to show. In words, or null.
  */
 export function hookAnswerProblem(scenario, hook, reading, { now, self }) {
   const people = hookPeopleProblem(hook, reading.others, (id) =>
     hookStanding(scenario, id),
   );
   if (people) return people;
+  const unset = hookTimersProblem(hook, reading, scenario.hooks);
+  if (unset) return unset;
   const when = { now, endsAt: scenario.hongbao.endsAt };
   for (const write of reading.self
     ? [reading.self, ...reading.others]

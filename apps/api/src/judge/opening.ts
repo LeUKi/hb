@@ -35,12 +35,20 @@ import {
   passedBefore,
   testsChanged,
 } from "./check";
+import { openingHook, setupFailedError } from "./hook-open";
 import { keyNamesOf, missingKeys } from "./keys";
 import { declarationsFor, openingParams } from "./params";
 import { askedTwice, mayPass, setupInJudge } from "./sandbox";
 import { leaksSealed } from "./sealed";
+import { mayOpenHooks } from "./settings";
 import { judgeAuthorOf } from "./square";
-import { findJudgeRow, type JudgeRow, judgeData, readCode } from "./storage";
+import {
+  findJudgeRow,
+  type JudgeRow,
+  judgeData,
+  type OpenedHooks,
+  readCode,
+} from "./storage";
 import { usageStatement } from "./usage";
 import { wakeStatement } from "./wake";
 
@@ -162,17 +170,21 @@ export async function codeOpeningBlocked(
       ? "JUDGE_RERUN_REQUIRED"
       : "JUDGE_CHECK_REQUIRED";
   }
-  // 联网 (§9.7): code that goes online opens only while it is on; a 封票
-  // one never does (docs/judge-wake-design.md §5).
+  const run = await env.DB.prepare(
+    `SELECT network IS NOT NULL OR json_extract(hooks, '$.backend') IS NOT NULL AS networked, hooks IS NOT NULL AS hooks
+      FROM judge_checks WHERE user_id = ? AND protocol = ? AND fingerprint = ? AND tests_digest = ?
+        AND passed = 1 ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(runBy, protocol, fingerprint, testsDigest)
+    .first<{ networked: number; hooks: number }>();
+  // 新写法 (docs/judge-hooks-design.md §9): as far as the 站长 lets it out.
+  if (run?.hooks === 1 && !mayOpenHooks(access.settings, access.owner))
+    return "JUDGE_HOOKS_CLOSED";
+  // 联网 (§9.7): code that goes online, or whose backend may push to it,
+  // opens only while it is on; a 封票 one never does (docs/judge-wake-
+  // design.md §5).
   const sealed = declarations?.meta?.sealed === true;
-  const networked =
-    (sealed || !access.settings.networkEnabled) &&
-    (await env.DB.prepare(
-      `SELECT 1 FROM judge_checks WHERE user_id = ? AND protocol = ? AND fingerprint = ? AND tests_digest = ?
-        AND passed = 1 AND network IS NOT NULL LIMIT 1`,
-    )
-      .bind(runBy, protocol, fingerprint, testsDigest)
-      .first()) !== null;
+  const networked = run?.networked === 1;
   if (networked && !access.settings.networkEnabled)
     return "CODE_NETWORK_PAUSED";
   if (declarations && sealed) {
@@ -189,6 +201,9 @@ export async function codeOpeningBlocked(
   return undefined;
 }
 
+/** The 站长 (balance/transfers.ts transferAccess), of the 红包 opening. */
+const OWNER_OPENS = `EXISTS(SELECT 1 FROM merchants p WHERE p.kind='platform' AND p.usage_status='current' AND p.author_id=activities.author_id)`;
+
 /**
  * Inside the opening UPDATE's CASE: one `?`, the start of today (北京时间).
  * Other kinds of 红包 pass. 🐟额 PLUS and the 站长 (balance/transfers.ts
@@ -197,29 +212,17 @@ export async function codeOpeningBlocked(
  */
 export const CODE_OPENING_ALLOWED = `(participation_mode != 'code' OR (
   EXISTS(SELECT 1 FROM judge_settings WHERE id='global' AND enabled=1)
-  AND (NOT EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=activities.id AND c.network IS NOT NULL)
+  AND (NOT EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=activities.id
+      AND (c.network IS NOT NULL OR json_extract(c.hooks,'$.backend') IS NOT NULL))
     OR EXISTS(SELECT 1 FROM judge_settings WHERE id='global' AND network_enabled=1))
+  AND (NOT EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=activities.id AND c.hooks IS NOT NULL)
+    OR (SELECT hooks_level FROM judge_settings WHERE id='global')>=CASE WHEN ${OWNER_OPENS} THEN 1 ELSE 2 END)
   AND (SELECT COUNT(*) FROM activities o WHERE o.author_id=activities.author_id AND o.participation_mode='code'
     AND o.opened_at>=?) < (SELECT CASE WHEN EXISTS(SELECT 1 FROM balance_members b WHERE b.user_id=activities.author_id)
-      OR EXISTS(SELECT 1 FROM merchants p WHERE p.kind='platform' AND p.usage_status='current' AND p.author_id=activities.author_id)
+      OR ${OWNER_OPENS}
       THEN daily_open_limit_plus ELSE daily_open_limit END FROM judge_settings WHERE id='global')))`;
 
 export const codeOpeningDay = () => startOfBeijingDay();
-
-/**
- * Opening refused for setup()'s failure (docs/judge-page-design.md §2), or,
- * as JUDGE_UNAVAILABLE, for want of its answer: a 定时开放 tries again.
- */
-export function setupFailedError(
-  detail: string,
-  code: "JUDGE_SETUP_FAILED" | "JUDGE_UNAVAILABLE" = "JUDGE_SETUP_FAILED",
-) {
-  return new ActivityError(
-    409,
-    code,
-    `判定器开放时出错：${detail}，草稿已保存。`,
-  );
-}
 
 /**
  * setup(params, hongbao) as a 红包 on protocol 4 opens (docs/judge-page-
@@ -240,6 +243,8 @@ export async function openingSetup(
   judge: JudgeRow,
   input: {
     protocol: number;
+    /** 新写法: onHongbaoOpen (hook-open.ts) in place of setup(). */
+    hooks: OpenedHooks | null;
     declarations: JudgeDeclarations | null;
     params: JudgeParams;
     config: LdcActivityInput;
@@ -249,7 +254,8 @@ export async function openingSetup(
     deadline: number;
   },
 ): Promise<D1PreparedStatement[]> {
-  const { protocol, now, declarations } = input;
+  const { protocol, hooks, now, declarations } = input;
+  if (hooks) return openingHook(env, activity, judge, { ...input, hooks });
   if (protocol < VIEW_PROTOCOL || (declarations && !declarations.setup))
     return [];
   const code = await readCode(env, activity.id);

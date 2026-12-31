@@ -479,6 +479,24 @@ export function hookPeopleProblem(hook, others, standing) {
 }
 
 /**
+ * A time written that no hook of `names` would run at: in words, or null.
+ */
+export function hookTimersProblem(hook, reading, names) {
+  const missing = (what, wanted) =>
+    `${hook} 的返回：${what}，就要导出 ${wanted}，不然时间到了没有可执行的`;
+  const { timer } = reading;
+  if (!timer.keep && timer.value !== null && !names.includes("onHongbaoTimer"))
+    return missing("写了 timer", "onHongbaoTimer");
+  if (names.includes("onUserTimer")) return null;
+  const timed = [...(reading.self ? [reading.self] : []), ...reading.others]
+    .filter(({ timers }) => timers.some(({ at }) => at !== null))
+    .map(({ id }) => id);
+  return timed.length > 0
+    ? missing(`players 里 ${timed[0]} 写了 timers`, "onUserTimer")
+    : null;
+}
+
+/**
  * One run's adds, moved: what is taken off first, so it is back in the pool
  * before anything is given, whoever was written first. Each is pulled so
  * that pending stays at least 0 and takes no more than is unclaimed;

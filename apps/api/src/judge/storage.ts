@@ -4,12 +4,19 @@
 // (docs/programmable-hongbao-design.md).
 import {
   amountToMinor,
+  type JudgeHooks,
   type JudgeInput,
+  type JudgeNetworkEntry,
   type JudgeVersions,
   type LdcMoney,
 } from "@hb/contracts";
 import { eq, getTableColumns } from "drizzle-orm";
-import { resolveNetwork } from "../../../../kit/runtime/index.mjs";
+import type { HookName } from "../../../../kit/judge";
+import {
+  resolveBackend,
+  resolveHookNetwork,
+  resolveNetwork,
+} from "../../../../kit/runtime/index.mjs";
 import { ActivityError } from "../activities/errors";
 import { databaseNow } from "../activities/lifecycle";
 import { createDb } from "../db/client";
@@ -378,14 +385,69 @@ export function newSeed() {
 }
 
 /**
+ * What a 红包 written with hooks opened with (activity_code.hooks, docs/
+ * judge-hooks-design.md §2, §3): which it has, the backend that may push to
+ * it, and what each may ask online, params filled in. Fixed from opening.
+ */
+export type OpenedHooks = {
+  names: HookName[];
+  backend: string | null;
+  network: Partial<Record<HookName, string[]>> | null;
+};
+
+/** What an opening takes of the run its code opens with. */
+export type OpeningExports = {
+  /** Every address it may ask, or null without 联网. */
+  network: string[] | null;
+  /** Null when it is written with judge(). */
+  hooks: OpenedHooks | null;
+};
+
+export const hooksOf = (row: Pick<JudgeRow, "hooks">) =>
+  row.hooks === null ? null : (JSON.parse(row.hooks) as OpenedHooks);
+
+/**
+ * What the code exports, as the run of this code and these tests on
+ * `protocol` that passed found it (§9.2) — its 判定器 author's run, for
+ * another's (judge-square §15.3) — each 地址参数 filled in from its params
+ * (docs/judge-address-design.md §7). Read before the opening's batch: that
+ * run does not change, and the batch's write guard holds the code it was
+ * read for.
+ */
+export async function openingExports(
+  env: ApiBindings,
+  activityId: string,
+  protocol: number,
+  params: Record<string, unknown>,
+): Promise<OpeningExports> {
+  const run =
+    await env.DB.prepare(`SELECT k.network, k.hooks FROM activity_code c
+      JOIN activities a ON a.id = c.activity_id
+      JOIN judge_checks k ON k.user_id = COALESCE((SELECT author_id FROM judges WHERE id = c.judge_id), a.author_id)
+        AND k.protocol = ?2 AND k.fingerprint = c.fingerprint AND k.tests_digest = c.tests_digest AND k.passed = 1
+    WHERE c.activity_id = ?1 ORDER BY k.created_at DESC LIMIT 1`)
+      .bind(activityId, protocol)
+      .first<{ network: string | null; hooks: string | null }>();
+  const list = run?.network
+    ? (JSON.parse(run.network) as JudgeNetworkEntry[])
+    : null;
+  const network = list ? resolveNetwork(list, params) : null;
+  if (!run?.hooks) return { network, hooks: null };
+  const { names, backend, only } = JSON.parse(run.hooks) as JudgeHooks;
+  return {
+    network,
+    hooks: {
+      names,
+      backend: resolveBackend(backend, params),
+      network: resolveHookNetwork(list, only, names, params),
+    },
+  };
+}
+
+/**
  * Opening: the secret seed, sealed; its 封存值 is public from now on. The
- * 红包 takes the protocol it opens on (opening.ts codeOpeningRun), and the
- * addresses its code exports as the run of this code and these tests on
- * it that passed found them (§9.2) — its 判定器 author's run, for
- * another's (judge-square §15.3) — each 地址参数 filled in from its
- * params (docs/judge-address-design.md §7). Read before the batch it goes
- * in: that run does not change, and the batch's write guard holds the
- * code it was read for.
+ * 红包 takes the protocol it opens on (opening.ts codeOpeningRun) and what
+ * its code exports (openingExports).
  */
 export async function sealSeedStatement(
   env: ApiBindings,
@@ -393,22 +455,12 @@ export async function sealSeedStatement(
   secret: string,
   commitment: string,
   protocol: number,
-  params: Record<string, unknown>,
+  { network, hooks }: OpeningExports,
   /** 封票 (docs/judge-wake-design.md §5): fixed from here on. */
   sealed = false,
 ) {
-  const run = await env.DB.prepare(`SELECT k.network FROM activity_code c
-      JOIN activities a ON a.id = c.activity_id
-      JOIN judge_checks k ON k.user_id = COALESCE((SELECT author_id FROM judges WHERE id = c.judge_id), a.author_id)
-        AND k.protocol = ?2 AND k.fingerprint = c.fingerprint AND k.tests_digest = c.tests_digest AND k.passed = 1
-    WHERE c.activity_id = ?1 ORDER BY k.created_at DESC LIMIT 1`)
-    .bind(activityId, protocol)
-    .first<{ network: string | null }>();
-  const network = run?.network
-    ? resolveNetwork(JSON.parse(run.network), params)
-    : null;
   return env.DB.prepare(`UPDATE activity_code SET seed_commitment = ?1, seed_ciphertext = ?2,
-      protocol = ?4, network = ?5, sealed = ?6, updated_at = ${databaseNow}
+      protocol = ?4, network = ?5, sealed = ?6, hooks = ?7, updated_at = ${databaseNow}
     WHERE activity_id = ?3 AND seed_commitment IS NULL`).bind(
     commitment,
     await encryptString(secret, env, judgeData(activityId, "seed")),
@@ -416,6 +468,7 @@ export async function sealSeedStatement(
     protocol,
     network ? JSON.stringify(network) : null,
     Number(sealed),
+    hooks ? JSON.stringify(hooks) : null,
   );
 }
 

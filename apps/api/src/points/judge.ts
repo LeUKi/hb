@@ -65,11 +65,7 @@ export function hongbaoForJudge<
     unclaimed?: number;
   },
 >(hongbao: T, unit: JudgeUnit) {
-  const extra = {
-    unit: unit.unit,
-    step: stepText(unit.step),
-    points: unit.points,
-  };
+  const extra = unitsOf(unit);
   if (unit.step === 1) return { ...hongbao, ...extra };
   const total = units(hongbao.total, unit.step);
   const count = Math.max(1, Math.floor(total / 100));
@@ -98,6 +94,29 @@ export function hongbaoForJudge<
       : { unclaimed: units(hongbao.unclaimed, unit.step) }),
   };
 }
+
+/** The same for a judge.js written with hooks: no shares, so no count. */
+export function hongbaoForHooks<
+  T extends { total: number; count: number; minEach?: number },
+>(hongbao: T, unit: JudgeUnit) {
+  const {
+    count: _count,
+    minEach: _minEach,
+    ...given
+  } = hongbaoForJudge(hongbao, unit);
+  return given;
+}
+
+/** The units a scenario (kit/runtime hook-scenario.mjs) says beside it. */
+export const unitsOf = (unit: JudgeUnit) => ({
+  unit: unit.unit,
+  step: stepText(unit.step),
+  points: unit.points,
+});
+
+/** 分 in the units the code counts in, exact or thrown. */
+export const inUnits = (minor: number, unit: JudgeUnit) =>
+  units(minor, unit.step);
 
 /** A whole submission for the code (protocol 5): its amounts in steps. */
 export function submissionForJudge<

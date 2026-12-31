@@ -21,7 +21,7 @@ import {
 import { ActivityError } from "../activities/errors";
 import type { ActivityRow } from "../activities/storage";
 import type { ApiBindings } from "../env";
-import { hongbaoForJudge, judgeUnitOf } from "../points/judge";
+import { hongbaoForHooks, hongbaoForJudge, judgeUnitOf } from "../points/judge";
 import { decryptString, encryptString } from "../security/crypto";
 import { askedTwice, checkParamsInJudge, mayPass } from "./sandbox";
 import { type JudgeRow, judgeData, readCode, readParams } from "./storage";
@@ -102,7 +102,17 @@ export async function paramsRejected(
   );
   if (!declarations?.check || "problems" in read) return null;
   const code = await readCode(env, activity.id);
+  const hooks = declarations.hooks !== undefined;
   const now = Date.now();
+  const given = {
+    title: activity.title,
+    total: ldcTotalMinor(config),
+    count: defaultCount(ldcTotalMinor(config)),
+    minEach: 1,
+    openedAt: opening.openedAt,
+    endsAt: opening.endsAt,
+  };
+  const unit = judgeUnitOf(activity);
   await usageStatement(env, {
     now,
     fingerprint: judge.fingerprint,
@@ -113,22 +123,14 @@ export async function paramsRejected(
   const outcome = await askedTwice(() =>
     checkParamsInJudge(
       env,
-      { code, fingerprint: judge.fingerprint, fresh: 0 },
+      { code, fingerprint: judge.fingerprint, fresh: 0, hooks },
       {
         params: read.values,
         // Protocol 5 has no shares: the compatible n and 0.01 (§3.5); a
         // 三方积分红包's in its 最小单位 (points/judge.ts).
-        hongbao: hongbaoForJudge(
-          {
-            title: activity.title,
-            total: ldcTotalMinor(config),
-            count: defaultCount(ldcTotalMinor(config)),
-            minEach: 1,
-            openedAt: opening.openedAt,
-            endsAt: opening.endsAt,
-          },
-          judgeUnitOf(activity),
-        ),
+        hongbao: hooks
+          ? hongbaoForHooks(given, unit)
+          : hongbaoForJudge(given, unit),
       },
     ),
   );

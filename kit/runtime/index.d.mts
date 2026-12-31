@@ -270,6 +270,12 @@ export function hookPeopleProblem(
   others: readonly { id: number }[],
   standing: (id: number) => "unknown" | "settled" | "out" | null,
 ): string | null;
+/** A time written that none of `names` would run at. */
+export function hookTimersProblem(
+  hook: HookName,
+  reading: HookReading,
+  names: readonly HookName[],
+): string | null;
 /** Adds moved, what is taken off first; `short` is what the pool could not give. */
 export function moveHookMoney(
   unclaimed: number,
@@ -484,24 +490,30 @@ export function advanceHook(
   ran: { at: number; player?: HookPlayer; input?: string },
 ): HookMoves;
 /** The sandbox: one run of one hook, its requests answered from `answers`. */
-export type HookSandbox = (
+export type HookSandbox<
+  Answer extends WakeSandboxAnswer = WakeSandboxAnswer & { bytes?: number },
+> = (
   hook: HookName,
   input: HookInput,
   seeds: HookSeeds,
   answers?: readonly FetchAnswer[],
-) => Promise<WakeSandboxAnswer & { bytes?: number }>;
-export type HookRun = {
+) => Promise<Answer>;
+export type HookRun<
+  Answer extends WakeSandboxAnswer = WakeSandboxAnswer & { bytes?: number },
+> = {
   hook: HookName;
   at: number;
   input: HookInput;
   seeds: HookSeeds;
-  answer: WakeSandboxAnswer & { bytes?: number };
+  answer: Answer;
   ms: number;
   reading?: HookReading | { error: { kind: "invalid"; detail: string } };
   /** What it moved: none when it failed, or said refuse or retryAfter. */
   ledger?: HookMoves;
 };
-export function runHook(
+export function runHook<
+  Answer extends WakeSandboxAnswer = WakeSandboxAnswer & { bytes?: number },
+>(
   scenario: HookScenario,
   hook: HookName,
   next: {
@@ -513,8 +525,8 @@ export function runHook(
     source?: HookSource;
     fetch?: readonly FetchAnswer[];
   } & Record<string, unknown>,
-  run: HookSandbox,
-): Promise<{ refused: HookRefusal | "none" | "early" } | HookRun>;
+  run: HookSandbox<Answer>,
+): Promise<{ refused: HookRefusal | "none" | "early" } | HookRun<Answer>>;
 
 // hook-testing.mjs
 /** A test as read: its steps, `single` where it was written on the test itself. */

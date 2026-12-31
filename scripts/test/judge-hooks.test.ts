@@ -415,6 +415,23 @@ describe("what judge.js declares", () => {
     });
   });
 
+  it("never goes online as the 红包 opens", () => {
+    const names: HookName[] = ["onUserSubmit", "onHongbaoOpen"];
+    expect(
+      readHookNetwork(
+        [{ url: "https://a.example.com/", only: ["onHongbaoOpen"] }],
+        names,
+      ),
+    ).toEqual({
+      problems: [
+        "network 第 1 个：only 不能写 onHongbaoOpen：红包开放时不能联网",
+      ],
+    });
+    expect(
+      resolveHookNetwork(["https://a.example.com/"], [null], names, {}),
+    ).toEqual({ onUserSubmit: ["https://a.example.com/"] });
+  });
+
   it("names its backend by the site alone", () => {
     expect(readBackend("https://game.example.com/")).toEqual({
       backend: "https://game.example.com",
@@ -502,6 +519,7 @@ describe("a 红包 with hooks, run after run", () => {
           },
         ],
       }),
+      onUserTimer: () => ({}),
       onBackendEvent: ({ players }: { players: { id: number }[] }) => ({
         players: players.map(({ id }) => ({ id, add: 100, settle: id === 1 })),
       }),
@@ -583,6 +601,33 @@ describe("a 红包 with hooks, run after run", () => {
     });
     expect(scenario.state).toBeNull();
     expect(scenario.people.size).toBe(0);
+  });
+
+  it("takes no time that nothing would run at", async () => {
+    const { submit } = game({
+      onUserSubmit: ({ input, now }: { input: string; now: number }) =>
+        input === "红包"
+          ? { timer: now }
+          : input === "我"
+            ? { players: [{ id: 1, timers: { hold: now } }] }
+            : { timer: null, players: [{ id: 1, timers: { hold: null } }] },
+    });
+    const invalid = (detail: string) => ({
+      reading: { error: { kind: "invalid", detail } },
+    });
+    expect(await submit("onUserSubmit", 1, "红包")).toMatchObject(
+      invalid(
+        "onUserSubmit 的返回：写了 timer，就要导出 onHongbaoTimer，不然时间到了没有可执行的",
+      ),
+    );
+    expect(await submit("onUserSubmit", 1, "我")).toMatchObject(
+      invalid(
+        "onUserSubmit 的返回：players 里 1 写了 timers，就要导出 onUserTimer，不然时间到了没有可执行的",
+      ),
+    );
+    expect(await submit("onUserSubmit", 1, "都不要")).toMatchObject({
+      ledger: { ended: null },
+    });
   });
 });
 

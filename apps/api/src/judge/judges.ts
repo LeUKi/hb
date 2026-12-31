@@ -42,6 +42,7 @@ import {
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import {
+  hongbaoForHooks,
   hongbaoForJudge,
   type JudgeUnit,
   readingFromJudge,
@@ -725,16 +726,17 @@ export async function checkMyParams(
   await env.DB.batch(
     tryStatements(env, userId, "check", run.row.fingerprint, now),
   );
-  const unit = triedUnit(input.hongbao);
   const outcome = await checkParamsInJudge(
     env,
-    { code: await run.code(), fingerprint: run.row.fingerprint, fresh: 0 },
+    {
+      code: await run.code(),
+      fingerprint: run.row.fingerprint,
+      fresh: 0,
+      hooks: run.declarations.hooks !== undefined,
+    },
     {
       params: run.read.values,
-      hongbao: hongbaoForJudge(
-        { ...triedHongbao(input.hongbao), ...triedOpening(input.hongbao, now) },
-        unit,
-      ),
+      hongbao: askedHongbao(run.declarations, input.hongbao, now),
     },
   );
   if ("failure" in outcome) return { failure: outcome.detail };
@@ -782,13 +784,11 @@ export async function fillMyParams(
     code: await run.code(),
     fingerprint: run.row.fingerprint,
     fresh: 0,
+    hooks: run.declarations?.hooks !== undefined,
   };
   const asked = {
     params: run.read.values,
-    hongbao: hongbaoForJudge(
-      { ...triedHongbao(input.hongbao), ...triedOpening(input.hongbao, now) },
-      triedUnit(input.hongbao),
-    ),
+    hongbao: askedHongbao(run.declarations, input.hongbao, now),
   };
   const params = run.declarations?.params ?? [];
   const [checked, explained] = await Promise.all([
@@ -970,6 +970,19 @@ function triedOpening(
         ? deadline.at
         : openedAt + (deadline?.after ?? UNSAID_OPEN_MS),
   };
+}
+
+/** The 红包 its check() and explain() are told of, as either style has it. */
+function askedHongbao(
+  declarations: JudgeDeclarations | null,
+  hongbao: JudgeTryInput["hongbao"],
+  now: number,
+) {
+  const given = { ...triedHongbao(hongbao), ...triedOpening(hongbao, now) };
+  const unit = triedUnit(hongbao);
+  return declarations?.hooks
+    ? hongbaoForHooks(given, unit)
+    : hongbaoForJudge(given, unit);
 }
 
 /** The tried 红包's unit: LDC, or its 三方积分's 最小单位 (points/judge.ts). */

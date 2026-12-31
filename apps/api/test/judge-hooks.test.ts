@@ -192,15 +192,16 @@ describe("部署", () => {
           {
             name: "加错",
             hook: "onUserSubmit",
+            who: "小明",
             input: "add 1",
-            joined: true,
-            state: { joined: 1 },
+            players: { 小明: {} },
             expect: { player: { pending: 2 } },
           },
         ],
       }),
     );
     expect(wrong.body.check).toMatchObject({ passed: false });
+    expect(wrongWith(wrong).join()).toContain("待结算");
   });
 
   it("keeps 联网, whose hooks alone may use it, and asks onHongbaoEnd for its three tests", async () => {

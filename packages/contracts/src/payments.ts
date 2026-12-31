@@ -197,6 +197,11 @@ export type LdcOpeningBlockedReason =
   | "JUDGE_TAKEN_DOWN"
   /** 判定器's version withdrawn by its author (judge-square §17). */
   | "JUDGE_VERSION_WITHDRAWN"
+  /**
+   * 判定器 written with hooks (docs/judge-hooks-design.md §9), before this
+   * sender may open one.
+   */
+  | "JUDGE_HOOKS_CLOSED"
   /** 封票 (docs/judge-wake-design.md §5): its 附带网页 is not its 判定器's. */
   | "JUDGE_SEALED_PAGE"
   /** 封票: its version goes online, or has its sender fill the page in. */

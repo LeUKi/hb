@@ -80,6 +80,7 @@ import {
   dropJudgeStatement,
   findJudgeRow,
   newSeed,
+  openingExports,
   readJudgeInput,
   sameJudge,
   saveJudgeStatements,
@@ -1918,12 +1919,19 @@ export async function openActivity(
       "JUDGE_CHECK_REQUIRED",
       publicationMessages.JUDGE_CHECK_REQUIRED,
     );
+  const codeParams =
+    opening && "values" in opening.read ? opening.read.values : {};
+  const exported =
+    seed && codeRun?.protocol != null
+      ? await openingExports(env, id, codeRun.protocol, codeParams)
+      : null;
   const setup =
-    seed && judgeRow && codeRun?.protocol != null && opening
+    seed && judgeRow && codeRun?.protocol != null && opening && exported
       ? await openingSetup(env, row, judgeRow, {
           protocol: codeRun.protocol,
+          hooks: exported.hooks,
           declarations: opening.declarations,
-          params: "values" in opening.read ? opening.read.values : {},
+          params: codeParams,
           config: checked.data as LdcActivityInput,
           secret: seed,
           commitment: seedCommitment(id, seed),
@@ -1949,7 +1957,7 @@ export async function openActivity(
             ),
           ]
         : []),
-      ...(seed && codeRun?.protocol != null
+      ...(seed && codeRun?.protocol != null && exported
         ? [
             await sealSeedStatement(
               env,
@@ -1957,7 +1965,7 @@ export async function openActivity(
               seed,
               seedCommitment(id, seed),
               codeRun.protocol,
-              opening && "values" in opening.read ? opening.read.values : {},
+              exported,
               opening?.declarations?.meta?.sealed === true,
             ),
           ]
