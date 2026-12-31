@@ -1554,6 +1554,9 @@ it("0049 keeps a 代码判定红包's code and its 用量 as they were, with no 
     sealed: 0,
     notices: 0,
     params_shown: null,
+    // 0103: 新写法 (judge-hooks §3, §6).
+    hooks: null,
+    run_bytes: 0,
   });
   expect(await db.prepare("SELECT * FROM judge_usage").first()).toEqual({
     ...usage,
@@ -1656,6 +1659,9 @@ it("0051 keeps a third-protocol 判定器, its 红包, judgments and 用量 as t
       sealed: 0,
       notices: 0,
       params_shown: null,
+      // 0103: 新写法 (judge-hooks §3, §6).
+      hooks: null,
+      run_bytes: 0,
     },
     // 0056: 撤回 (judge-square §17).
     version: { ...kept.version, withdrawn_at: null },
@@ -1939,4 +1945,270 @@ it("0080 rebuilds 🐟额's entries with every row, index and trigger, reads not
     raise_count: 0,
     raised_minor: 0,
   });
+});
+
+it("0103 rebuilds 到点执行 and 动态 with every row, and takes a wake()'s writes as before and a hook's", async () => {
+  const testEnv = env as typeof env & {
+    TEST_LEGACY_DB: D1Database;
+    TEST_MIGRATIONS: D1Migration[];
+  };
+  const db = testEnv.TEST_LEGACY_DB;
+  await resetLegacyDb(db);
+  await applyD1Migrations(
+    db,
+    testEnv.TEST_MIGRATIONS.filter((migration) => migration.name < "0103"),
+  );
+  // Opening and judging have guards of their own; this is about what 0103
+  // makes again.
+  for (const name of [
+    "activities_participation_open_guard",
+    "redemption_submissions_mode_insert_guard",
+  ])
+    await db.prepare(`DROP TRIGGER ${name}`).run();
+  const minute = 60_000;
+  const start = Math.floor(Date.now() / minute) * minute;
+  const [old, hooked] = [crypto.randomUUID(), crypto.randomUUID()];
+  const [author, player] = [crypto.randomUUID(), crypto.randomUUID()];
+  const digest = "d".repeat(64);
+  await db.batch([
+    ...[author, player].map((id, index) =>
+      db
+        .prepare(
+          "INSERT INTO users(id,provider,external_id,username,display_name,created_at,updated_at,last_login_at) VALUES(?,'linux_do',?,?,'旧用户',?,?,?)",
+        )
+        .bind(id, `74010${index}`, `runner_${index}`, start, start, start),
+    ),
+    ...[old, hooked].flatMap((id) => [
+      db
+        .prepare(
+          `INSERT INTO activities(id,author_id,creation_request_id,creation_digest,title,reward_type,participation_mode,
+            payment_mode,funding,force_dedicated,join_square,allocation,config,total_count,created_at,updated_at,deadline)
+            VALUES(?,?,?,'digest','到点','ldc','code','real','balance',1,1,'sequential',
+              '{"participationMode":"code","money":{"mode":"code","totalAmount":"2.00"}}',200,?,?,?)`,
+        )
+        .bind(id, author, crypto.randomUUID(), start, start, start + 3_600_000),
+      db
+        .prepare(
+          `INSERT INTO activity_code(activity_id,protocol,prompt,fingerprint,code_ciphertext,tests_ciphertext,tests_digest,
+            min_each_minor,created_at,updated_at) VALUES(?,5,'输入','${digest}','code','tests','${digest}',1,?,?)`,
+        )
+        .bind(id, start, start),
+    ]),
+  ]);
+  const open = (id: string) =>
+    db
+      .prepare("UPDATE activities SET opened_at=? WHERE id=?")
+      .bind(start, id)
+      .run();
+  await open(old);
+  const judged = (id: string, hook: string | null) => [
+    db
+      .prepare(
+        `INSERT INTO redemption_submissions(id,activity_id,user_id,submission_id,fingerprint,purpose,participation_mode,outcome,
+          created_at,validated_at,finished_at) VALUES(?,?,?,?,'f','claim','code','incorrect',?,?,?)`,
+      )
+      .bind(
+        `row-${id}`,
+        id,
+        player,
+        crypto.randomUUID(),
+        start + 1,
+        start + 1,
+        start + 1,
+      ),
+    db
+      .prepare(
+        `INSERT INTO code_judgments(submission_row_id,activity_id,user_id,sequence,attempt,title,username,ok,judged_at,ledger_ciphertext${hook ? ",hook" : ""})
+          VALUES(?,?,?,0,0,'到点','runner_1',0,?,'ledger'${hook ? `,'${hook}'` : ""})`,
+      )
+      .bind(`row-${id}`, id, player, start + 1),
+    db
+      .prepare(
+        "INSERT INTO activity_announcements(activity_id,n,user_id,submission_row_id,text,created_at) VALUES(?,0,?,?,'来了',?)",
+      )
+      .bind(id, player, `row-${id}`, start + 1),
+    db
+      .prepare(
+        "INSERT INTO code_judge_people(activity_id,user_id,judged,claimed,first_at,last_at) VALUES(?,?,1,0,?,?)",
+      )
+      .bind(id, player, start + 1, start + 1),
+  ];
+  // As judge/wake.ts of f8068cdc writes them: the wait, then the run.
+  const waits = (n: number) =>
+    db
+      .prepare(
+        "INSERT INTO judge_wakes(activity_id,n,due_at,created_at) VALUES(?,?,?,?)",
+      )
+      .bind(old, n, start + n * 100, start + n * 100 - 50);
+  const runs = (n: number) => [
+    db
+      .prepare(
+        "UPDATE judge_wakes SET ran_at=due_at,judged_before=1,title='到点',view='{}' WHERE activity_id=? AND n=?",
+      )
+      .bind(old, n),
+    db
+      .prepare(
+        `INSERT INTO judge_wake_moves(activity_id,n,position,user_id,add_minor,before_minor,after_minor,message,notify,last,created_at)
+          VALUES(?,?,0,?,0,0,0,'到了',1,0,?)`,
+      )
+      .bind(old, n, player, start + n * 100),
+    db
+      .prepare(
+        "UPDATE judge_wakes SET notified_at=ran_at WHERE activity_id=? AND n=?",
+      )
+      .bind(old, n),
+  ];
+  await db.batch([...judged(old, null), waits(1), ...runs(1), waits(2)]);
+  const read = async (table: string) =>
+    (
+      await db
+        .prepare(`SELECT * FROM ${table} WHERE activity_id=? ORDER BY n`)
+        .bind(old)
+        .all()
+    ).results;
+  const kept = {
+    wakes: await read("judge_wakes"),
+    moves: await read("judge_wake_moves"),
+    lines: await read("activity_announcements"),
+  };
+  expect(kept.wakes).toHaveLength(2);
+
+  await applyD1Migrations(db, testEnv.TEST_MIGRATIONS);
+  expect(await read("judge_wakes")).toEqual(
+    kept.wakes.map((row) => ({
+      ...row,
+      hook: null,
+      event_id: null,
+      given_ciphertext: null,
+      ledger_ciphertext: null,
+      bytes: 0,
+    })),
+  );
+  expect(await read("judge_wake_moves")).toEqual(
+    kept.moves.map((row) => ({ ...row, settles: 0 })),
+  );
+  expect(await read("activity_announcements")).toEqual(
+    kept.lines.map((row) => ({ ...row, run_n: null })),
+  );
+  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual(
+    [],
+  );
+  expect(
+    (
+      await db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE name LIKE '\\_\\_%' ESCAPE '\\'",
+        )
+        .all()
+    ).results,
+  ).toEqual([]);
+  // What the API before it writes: the second runs, the third waits.
+  await db.batch([...runs(2), waits(3)]);
+  // Neither a hook's run nor its timer in a 红包 opened the old way.
+  const hookRun = (id: string, n: number, notify: 0 | 1 = 0) =>
+    db
+      .prepare(
+        `INSERT INTO judge_wakes(activity_id,n,due_at,created_at,ran_at,judged_before,title,hook,ledger_ciphertext,bytes,notified_at)
+          VALUES(?,?,?,?,?,1,'到点','onHongbaoTimer','ledger',1024,?)`,
+      )
+      .bind(
+        id,
+        n,
+        start,
+        start + n * 100,
+        start + n * 100,
+        notify ? null : start + n * 100,
+      );
+  const timer = (id: string, user: string, kind: string, key: string) =>
+    db
+      .prepare(
+        "INSERT INTO judge_timers(activity_id,user_id,kind,key,due_at,created_at) VALUES(?,?,?,?,?,?)",
+      )
+      .bind(id, user, kind, key, start + 5 * minute, start);
+  await expect(hookRun(old, 4).run()).rejects.toThrow(/invalid_judge_wake/);
+  await expect(timer(old, "", "hongbao", "").run()).rejects.toThrow(
+    /invalid_judge_timer/,
+  );
+
+  // One opened with hooks: fixed from then.
+  await db
+    .prepare("UPDATE activity_code SET hooks=? WHERE activity_id=?")
+    .bind(
+      JSON.stringify({
+        names: ["onUserSubmit", "onHongbaoTimer"],
+        backend: null,
+        network: null,
+      }),
+      hooked,
+    )
+    .run();
+  await open(hooked);
+  await expect(
+    db
+      .prepare("UPDATE activity_code SET hooks=NULL WHERE activity_id=?")
+      .bind(hooked)
+      .run(),
+  ).rejects.toThrow(/invalid_activity_code/);
+  await expect(db.batch(judged(hooked, null))).rejects.toThrow(
+    /invalid_code_judgment/,
+  );
+  await db.batch(judged(hooked, "onUserSubmit"));
+  await expect(
+    db
+      .prepare(
+        "INSERT INTO judge_wakes(activity_id,n,due_at,created_at) VALUES(?,1,?,?)",
+      )
+      .bind(hooked, start + minute, start)
+      .run(),
+  ).rejects.toThrow(/invalid_judge_wake/);
+  await db.batch([
+    timer(hooked, "", "hongbao", ""),
+    timer(hooked, player, "user", "hold"),
+    hookRun(hooked, 1),
+    // It settles them: their timers go, the 红包's own stays.
+    db
+      .prepare(
+        `INSERT INTO judge_wake_moves(activity_id,n,position,user_id,add_minor,before_minor,after_minor,settles,created_at)
+          VALUES(?,1,0,?,0,0,0,1,?)`,
+      )
+      .bind(hooked, player, start + 100),
+    db
+      .prepare(
+        "UPDATE code_judge_people SET settled_at=?,settled_minor=0 WHERE activity_id=? AND user_id=?",
+      )
+      .bind(start + 100, hooked, player),
+    db
+      .prepare(
+        "INSERT INTO activity_announcements(activity_id,n,user_id,run_n,text,created_at) VALUES(?,1,?,1,'到了',?)",
+      )
+      .bind(hooked, player, start + 100),
+    db
+      .prepare(
+        "UPDATE activity_code SET run_bytes=run_bytes+1024 WHERE activity_id=?",
+      )
+      .bind(hooked),
+  ]);
+  const timers = async () =>
+    (
+      await db
+        .prepare("SELECT kind FROM judge_timers WHERE activity_id=?")
+        .bind(hooked)
+        .all()
+    ).results;
+  expect(await timers()).toEqual([{ kind: "hongbao" }]);
+  // A hook it did not open with; one after it, from before the last.
+  await expect(
+    db
+      .prepare(
+        `INSERT INTO judge_wakes(activity_id,n,due_at,created_at,ran_at,judged_before,title,hook,ledger_ciphertext,bytes)
+          VALUES(?,2,?,?,?,1,'到点','onUserTimer','ledger',1024)`,
+      )
+      .bind(hooked, start, start + 200, start + 200)
+      .run(),
+  ).rejects.toThrow(/invalid_judge_wake/);
+  await db
+    .prepare("UPDATE activities SET ended_at=?,end_reason='code' WHERE id=?")
+    .bind(start + 300, hooked)
+    .run();
+  expect(await timers()).toEqual([]);
 });

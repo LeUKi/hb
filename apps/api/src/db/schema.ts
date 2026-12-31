@@ -2655,6 +2655,15 @@ export const activityCode = sqliteTable(
      * tables and lists, { key: rows } as JSON in the clear; null for none.
      */
     paramsShown: text("params_shown"),
+    /**
+     * Written with hooks (docs/judge-hooks-design.md §3): what it opened
+     * with, `{ names, backend, network }` as JSON — the hooks it exports,
+     * its backend's address and each hook's own network, params filled in.
+     * Null for judge.js written the old way, judge() and wake().
+     */
+    hooks: text("hooks"),
+    /** What its runs besides submissions were written with so far (§6), in bytes. */
+    runBytes: integer("run_bytes").notNull().default(0),
   },
   (table) => [
     // 判定器广场 (judge-square §8): the 红包 each 判定器 and version opened.
@@ -2795,6 +2804,10 @@ export const codeJudgments = sqliteTable(
      */
     displayName: text("display_name"),
     avatarUrl: text("avatar_url"),
+    /** The hook that judged it; null for judge(). */
+    hook: text("hook", {
+      enum: ["onUserJoin", "onUserSubmit", "onBackendUserEvent"],
+    }),
   },
   (table) => [
     uniqueIndex("code_judgments_attempt_unique").on(
@@ -2844,7 +2857,9 @@ export const codeJudgments = sqliteTable(
 /**
  * 动态 (docs/judge-page-design.md §2 announce, protocol 4): the lines a
  * 代码判定红包's judgments wrote for everyone, numbered from 0 in order,
- * each with who was judged and which judgment. Only ever added to.
+ * each with who was judged and which judgment; a hook's run
+ * (docs/judge-hooks-design.md §6) with who it is about and which run. Only
+ * ever added to.
  */
 export const activityAnnouncements = sqliteTable(
   "activity_announcements",
@@ -2856,9 +2871,11 @@ export const activityAnnouncements = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id),
-    submissionRowId: text("submission_row_id")
-      .notNull()
-      .references(() => codeJudgments.submissionRowId),
+    submissionRowId: text("submission_row_id").references(
+      () => codeJudgments.submissionRowId,
+    ),
+    /** The judge_wakes run that wrote it; one of the two is set. */
+    runN: integer("run_n"),
     text: text("text").notNull(),
     createdAt: integer("created_at").notNull(),
   },
@@ -2867,9 +2884,15 @@ export const activityAnnouncements = sqliteTable(
     uniqueIndex("activity_announcements_judgment_unique").on(
       table.submissionRowId,
     ),
+    foreignKey({
+      name: "activity_announcements_run_fk",
+      columns: [table.activityId, table.runN],
+      foreignColumns: [judgeWakes.activityId, judgeWakes.n],
+    }),
     check(
       "activity_announcements_shape",
       sql`typeof(${table.n}) = 'integer' AND ${table.n} >= 0
+        AND (${table.submissionRowId} IS NULL) <> (${table.runN} IS NULL)
         AND length(${table.text}) BETWEEN 1 AND 100
         AND typeof(${table.createdAt}) = 'integer'`,
     ),
@@ -2985,6 +3008,13 @@ export const codeJudgmentMoves = sqliteTable(
     settles: integer("settles", { mode: "boolean" }).notNull(),
     /** What others[] told them (null for the one judged: theirs is the reply). */
     message: text("message"),
+    /**
+     * A hook's (docs/judge-hooks-design.md §7): to be told by 微通知 too,
+     * and whether it is the last, as judge_wake_moves has them. Never set
+     * by judge().
+     */
+    notify: integer("notify", { mode: "boolean" }).notNull().default(false),
+    last: integer("last", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at").notNull(),
   },
   (table) => [
@@ -3028,6 +3058,10 @@ export const codeJudgmentMoves = sqliteTable(
  * it ran. Its guards (0099) are code_judgments': open, not ended, paused or
  * stopped, once written never changed. One still waiting as its 红包 ends
  * is deleted, unless it failed.
+ *
+ * A 红包 written with hooks (docs/judge-hooks-design.md §6) keeps its runs
+ * besides submissions here too, numbered the same way, each written as it
+ * ran, `hook` saying which: what is still to come waits in judge_timers.
  */
 export const judgeWakes = sqliteTable(
   "judge_wakes",
@@ -3068,6 +3102,27 @@ export const judgeWakes = sqliteTable(
     notifiedAt: integer("notified_at"),
     /** 联网 (§1): the requests it sent and what came back (encrypted JSON). */
     fetchesCiphertext: text("fetches_ciphertext"),
+    /** The hook it ran; null for wake(). */
+    hook: text("hook", {
+      enum: [
+        "onUserTimer",
+        "onHongbaoTimer",
+        "onHongbaoRaise",
+        "onHongbaoEnd",
+        "onBackendEvent",
+      ],
+    }),
+    /** The backend's event it ran for (its own id). */
+    eventId: text("event_id"),
+    /** What a hook was given besides the 红包 and its people (encrypted JSON). */
+    givenCiphertext: text("given_ciphertext"),
+    /**
+     * What a hook wrote besides what has a column here (encrypted JSON):
+     * each person's own part, timers and 动态, and the 红包's timer.
+     */
+    ledgerCiphertext: text("ledger_ciphertext"),
+    /** What it counts for in activity_code.run_bytes; 0 for wake(). */
+    bytes: integer("bytes").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.activityId, table.n] }),
@@ -3089,7 +3144,12 @@ export const judgeWakes = sqliteTable(
     check(
       "judge_wakes_shape",
       sql`typeof(${table.n}) = 'integer' AND ${table.n} >= 1
-        AND typeof(${table.dueAt}) = 'integer' AND typeof(${table.createdAt}) = 'integer' AND ${table.dueAt} > ${table.createdAt}
+        AND typeof(${table.dueAt}) = 'integer' AND typeof(${table.createdAt}) = 'integer'
+        AND ((${table.hook} IS NULL AND ${table.dueAt} > ${table.createdAt} AND ${table.eventId} IS NULL
+            AND ${table.givenCiphertext} IS NULL AND ${table.ledgerCiphertext} IS NULL AND ${table.bytes} = 0)
+          OR (${table.hook} IS NOT NULL AND ${table.hook} IN ('onUserTimer','onHongbaoTimer','onHongbaoRaise','onHongbaoEnd','onBackendEvent')
+            AND typeof(${table.ranAt}) = 'integer' AND ${table.createdAt} = ${table.ranAt} AND ${table.ledgerCiphertext} IS NOT NULL
+            AND typeof(${table.bytes}) = 'integer' AND ${table.bytes} >= 1))
         AND typeof(${table.tries}) = 'integer' AND ${table.tries} >= 0
         AND ((${table.failure} IS NULL) = (${table.failureDetail} IS NULL))
         AND ${table.ends} IN (0, 1)
@@ -3124,6 +3184,8 @@ export const judgeWakeMoves = sqliteTable(
     addMinor: integer("add_minor").notNull(),
     beforeMinor: integer("before_minor").notNull(),
     afterMinor: integer("after_minor").notNull(),
+    /** It settled them (a hook's; wake() settles nobody). */
+    settles: integer("settles", { mode: "boolean" }).notNull().default(false),
     message: text("message"),
     /** To be told by 微通知, if they have one set aside for it (§4). */
     notify: integer("notify", { mode: "boolean" }).notNull().default(false),
@@ -3147,13 +3209,127 @@ export const judgeWakeMoves = sqliteTable(
     ),
     check(
       "judge_wake_moves_shape",
-      sql`typeof(${table.position}) = 'integer' AND ${table.position} BETWEEN 0 AND 499
+      sql`typeof(${table.position}) = 'integer' AND ${table.position} BETWEEN 0 AND 4999
         AND typeof(${table.addMinor}) = 'integer'
         AND typeof(${table.beforeMinor}) = 'integer' AND ${table.beforeMinor} >= 0
         AND typeof(${table.afterMinor}) = 'integer' AND ${table.afterMinor} >= 0
         AND (${table.message} IS NULL OR length(${table.message}) BETWEEN 1 AND 200)
         AND ${table.notify} IN (0, 1) AND (${table.notify} = 0 OR ${table.message} IS NOT NULL)
+        AND ${table.settles} IN (0, 1)
         AND typeof(${table.createdAt}) = 'integer'`,
+    ),
+  ],
+);
+
+/**
+ * 时间表 (docs/judge-hooks-design.md §5): what a 红包 written with hooks is
+ * still to run or say, and when: its own timer, each person's timers and
+ * the reminders they may turn on. A row is taken away once it ran, was put
+ * off or taken back, as its person settles and as the 红包 ends.
+ */
+export const judgeTimers = sqliteTable(
+  "judge_timers",
+  {
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    /** Whose it is; "" for the 红包's own. */
+    userId: text("user_id").notNull(),
+    kind: text("kind", { enum: ["hongbao", "user", "reminder"] }).notNull(),
+    /** What the code calls it; "" for the 红包's own. */
+    key: text("key").notNull(),
+    /** On the minute. */
+    dueAt: integer("due_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    /** Its 超时 so far. */
+    tries: integer("tries").notNull().default(0),
+    /** A reminder's words. */
+    title: text("title"),
+    message: text("message"),
+    /** A reminder its person turned on; the others always. */
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.activityId, table.userId, table.kind, table.key],
+    }),
+    // What is next in one 红包, and the five-minute sweep's.
+    index("judge_timers_next_idx")
+      .on(table.activityId, table.dueAt)
+      .where(sql`${table.enabled} = 1`),
+    index("judge_timers_due_idx")
+      .on(table.dueAt, table.activityId)
+      .where(sql`${table.enabled} = 1`),
+    check(
+      "judge_timers_shape",
+      sql`${table.kind} IN ('hongbao','user','reminder') AND (${table.kind} = 'hongbao') = (${table.userId} = '')
+        AND (${table.kind} = 'hongbao') = (${table.key} = '') AND length(${table.key}) <= 32
+        AND typeof(${table.dueAt}) = 'integer' AND ${table.dueAt} % 60000 = 0 AND typeof(${table.createdAt}) = 'integer'
+        AND typeof(${table.tries}) = 'integer' AND ${table.tries} >= 0
+        AND (${table.kind} = 'reminder') = (${table.title} IS NOT NULL) AND (${table.title} IS NULL) = (${table.message} IS NULL)
+        AND (${table.title} IS NULL OR (length(${table.title}) BETWEEN 1 AND 20 AND length(${table.message}) BETWEEN 1 AND 200))
+        AND ${table.enabled} IN (0, 1) AND (${table.enabled} = 1 OR ${table.kind} = 'reminder')`,
+    ),
+  ],
+);
+
+/**
+ * A hook's run besides submissions that went wrong
+ * (docs/judge-hooks-design.md §6), as code_failures has a submission's: it
+ * has no place among the runs, and what it was for may run again.
+ */
+export const judgeRunFailures = sqliteTable(
+  "judge_run_failures",
+  {
+    id: text("id").primaryKey(),
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    hook: text("hook").notNull(),
+    eventId: text("event_id"),
+    kind: text("kind", {
+      enum: ["threw", "timeout", "invalid", "memory"],
+    }).notNull(),
+    detail: text("detail").notNull(),
+    /** It paused the 红包. */
+    paused: integer("paused", { mode: "boolean" }).notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("judge_run_failures_activity_time_idx").on(
+      table.activityId,
+      table.createdAt,
+    ),
+    check(
+      "judge_run_failures_shape",
+      sql`${table.hook} IN ('onUserTimer','onHongbaoTimer','onHongbaoRaise','onHongbaoEnd','onBackendEvent')
+        AND ${table.kind} IN ('threw','timeout','invalid','memory') AND length(${table.detail}) <= 500
+        AND ${table.paused} IN (0, 1) AND typeof(${table.createdAt}) = 'integer'`,
+    ),
+  ],
+);
+
+/**
+ * Judgments whose 微通知 are still to be written
+ * (docs/judge-hooks-design.md §7): put in with the judgment, taken out once
+ * they are. A run's are noted on it instead (judge_wakes.notified_at).
+ */
+export const judgeNoticesDue = sqliteTable(
+  "judge_notices_due",
+  {
+    submissionRowId: text("submission_row_id")
+      .primaryKey()
+      .references(() => codeJudgments.submissionRowId),
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("judge_notices_due_time_idx").on(table.createdAt, table.activityId),
+    check(
+      "judge_notices_due_shape",
+      sql`typeof(${table.createdAt}) = 'integer'`,
     ),
   ],
 );
@@ -3211,6 +3387,12 @@ export const judgeChecks = sqliteTable(
      * written when the run finishes; null when it has none.
      */
     network: text("network"),
+    /**
+     * Written with hooks: what it exports (docs/judge-hooks-design.md §3),
+     * `{ names, backend, only }` as JSON, written with the network. Null
+     * when written the old way.
+     */
+    hooks: text("hooks"),
   },
   (table) => [
     index("judge_checks_user_time_idx").on(table.userId, table.createdAt),
@@ -3293,6 +3475,12 @@ export const judgeSettings = sqliteTable(
     networkEnabled: integer("network_enabled", { mode: "boolean" })
       .notNull()
       .default(false),
+    /**
+     * 新写法 (docs/judge-hooks-design.md §9), who may deploy judge.js
+     * written with hooks and who may open one: 0 nobody, 1 the 站长 both,
+     * 2 the 站长 deploys and everyone opens, 3 everyone both.
+     */
+    hooksLevel: integer("hooks_level").notNull().default(0),
     updatedAt: integer("updated_at").notNull(),
     updatedByUserId: text("updated_by_user_id"),
   },
