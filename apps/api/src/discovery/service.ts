@@ -11,7 +11,10 @@ import {
 } from "@hb/contracts";
 import { and, asc, desc, eq, gt, lt, or, type SQL, sql } from "drizzle-orm";
 import { getClaimDetail } from "../activities/claim-queries";
-import { submissionPasswordMatched } from "../activities/claim-service";
+import {
+  submissionPasswordMatched,
+  VIA_HEADER,
+} from "../activities/claim-service";
 import { registrationStatus } from "../activities/draw-storage";
 import { ActivityError, activityConflict } from "../activities/errors";
 import {
@@ -506,7 +509,11 @@ export async function redeemGlobally(
       `https://activity.internal/internal/activities/${encodeURIComponent(id)}/claim`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          // A 限时开奖's sign-up is written saying so (§8).
+          ...(viaToken ? { [VIA_HEADER]: "token" } : {}),
+        },
         body: JSON.stringify({
           userId,
           submissionId: row.claimSubmissionId,

@@ -57,6 +57,7 @@ import {
   listUserClaims,
 } from "./claim-queries";
 import { findPeople, findPerson } from "./claim-scope";
+import { VIA_HEADER } from "./claim-service";
 import { ActivityError, activityNotFound } from "./errors";
 import { humanCheckOf, passesHumanCheck } from "./human-check";
 import { LIVE_USER_HEADER } from "./live";
@@ -513,7 +514,13 @@ export const activityRoutes = new Hono<ApiContext>()
         `https://activity.internal/internal/activities/${encodeURIComponent(id)}/claim`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            // A 限时开奖's sign-up is written saying so (§8).
+            ...(session.personalTokenId !== undefined
+              ? { [VIA_HEADER]: "token" }
+              : {}),
+          },
           body: JSON.stringify({
             userId: session.user.id,
             ...input,

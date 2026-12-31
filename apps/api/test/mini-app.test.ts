@@ -282,6 +282,7 @@ beforeEach(async () => {
       "redemption_submissions",
       "claims",
       "reward_inventory",
+      "activity_registrations",
       "activity_passwords",
       "activities",
       "merchants",
@@ -485,6 +486,60 @@ describe("社区小程序's routes", () => {
         .bind(result.claim.id)
         .first("via"),
     ).toBe("mini");
+  });
+
+  // Until 2026-12-31 it was written, and then every answer was an error: the
+  // mark was made after, and a sign-up never changes once written.
+  it("signs someone up for a 限时开奖, as the mini app's, and answers so again when sent again", async () => {
+    const activity = await running({
+      allocation: "random",
+      money: {
+        mode: "timed_draw",
+        algorithm: "double_mean_v1",
+        totalAmount: "3.00",
+        count: 3,
+        participantLimit: null,
+        countdownSeconds: 600,
+        distributeFullPool: true,
+      },
+    });
+    const entry = {
+      submissionId: crypto.randomUUID(),
+      password: "社区里的口令",
+      forumUser: { username: "forum_first", name: "社区新人" },
+    };
+    const answers = [];
+    for (let sent = 0; sent < 2; sent += 1) {
+      const response = await claim(activity.id, entry);
+      expect(response.status).toBe(200);
+      answers.push(
+        (await response.json()) as {
+          result: string;
+          registration: { id: string };
+        },
+      );
+    }
+    expect(answers.map(({ result }) => result)).toEqual([
+      "registered",
+      "registered",
+    ]);
+    const again = await claim(activity.id, {
+      ...entry,
+      submissionId: crypto.randomUUID(),
+    });
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { result: string }).result).toBe(
+      "already_registered",
+    );
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT id, via FROM activity_registrations WHERE activity_id=?",
+        )
+          .bind(activity.id)
+          .all()
+      ).results,
+    ).toEqual([{ id: answers[0]?.registration.id, via: "mini" }]);
   });
 
   it("does not make an account under a name another account here has", async () => {

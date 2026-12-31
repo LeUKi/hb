@@ -20,6 +20,7 @@ import { assertInScope } from "./claim-scope";
 import {
   attemptAssociatedData,
   bindFingerprint,
+  type ClaimVia,
   findSubmission,
   paymentRecipient,
   type SubmissionRow,
@@ -73,6 +74,8 @@ export async function registerForDraw(
   input: ClaimActivityInput,
   executionPolicy?: ActivityExecutionPolicy,
   humanVerified = false,
+  /** Sent from the 社区小程序 or with a 个人令牌 (activity_registrations.via). */
+  via?: ClaimVia,
 ): Promise<ClaimResult> {
   const { mode, fingerprint, passwordDigest, continuation } =
     await participationRequest(env, activityId, input, "register");
@@ -219,12 +222,13 @@ export async function registerForDraw(
     if (registrationId && recipient) {
       statements.push(
         env.DB.prepare(`INSERT INTO activity_registrations
-        (id,activity_id,user_id,password_id,ordinal,recipient_id,registered_at)
-        SELECT ?,id,?,?,registered_count+1,?,${databaseNow} FROM activities WHERE id=? AND reward_type='ldc'`).bind(
+        (id,activity_id,user_id,password_id,ordinal,recipient_id,registered_at,via)
+        SELECT ?,id,?,?,registered_count+1,?,${databaseNow},? FROM activities WHERE id=? AND reward_type='ldc'`).bind(
           registrationId,
           userId,
           password?.id ?? null,
           recipient.id,
+          via ?? null,
           activityId,
         ),
       );

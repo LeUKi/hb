@@ -26,16 +26,17 @@ import {
   type BatchAllocation,
   CLAIM_BATCH,
   type ClaimAnswer,
+  type ClaimVia,
   cancelPendingClaims,
   claimActivity,
   claimAnswer,
   claimAnswers,
   claimDecided,
+  claimViaOf,
   pendingClaimsOf,
   resultOfSubmission,
   resumePendingActivityClaims,
   type SubmissionRow,
-  VIA_HEADER,
   VIA_WRITTEN_HEADER,
 } from "./activities/claim-service";
 import { drawAskAgainAt } from "./activities/draw-service";
@@ -1697,8 +1698,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     userId: string,
     input: ClaimActivityInput,
     humanVerified: boolean,
-    /** Sent from the 社区小程序 (mini/routes.ts): its claim says so. */
-    via?: "mini",
+    /** Sent from the 社区小程序 or with a 个人令牌 (VIA_HEADER). */
+    via?: ClaimVia,
   ) {
     return this.afterOwn(this.claimants, userId, () =>
       this.claimOne(id, userId, input, humanVerified, via),
@@ -1780,8 +1781,10 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     userId: string,
     input: ClaimActivityInput,
     humanVerified: boolean,
-    via?: "mini",
+    sentVia?: ClaimVia,
   ) {
+    // A claim's share says 小程序 here; 令牌 its route writes after.
+    const via = sentVia === "mini" ? sentVia : undefined;
     const answer = async () =>
       this.claimed(
         id,
@@ -1795,6 +1798,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           undefined,
           humanVerified,
           this.claimHooks(id),
+          sentVia,
         ),
       );
     const startedAt = Date.now();
@@ -2536,7 +2540,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
                 humanVerified === true,
                 // A header, not the body, which an older instance's strict
                 // schema would refuse while a release rolls out.
-                request.headers.get(VIA_HEADER) === "mini" ? "mini" : undefined,
+                claimViaOf(request.headers),
               )
         )
           .catch(mutationError)

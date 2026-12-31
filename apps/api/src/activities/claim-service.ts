@@ -840,13 +840,24 @@ export async function completeClaimSubmission(
   return allocated === "allocated" ? claimAnswer(env, admitted) : allocated;
 }
 
+/** Where a claim or a sign-up was sent from, when not a page here. */
+export type ClaimVia = "mini" | "token";
+
 /**
- * A claim from the 社区小程序 (mini/routes.ts) to its 红包's DO, which
- * writes its share saying so (claims.via) and answers with
- * VIA_WRITTEN_HEADER when it did; otherwise the route marks it after.
+ * A claim or sign-up from the 社区小程序 (mini/routes.ts) or with a
+ * 个人令牌, to its 红包's DO. A sign-up is written saying so
+ * (activity_registrations.via): it never changes once written, so nothing
+ * can mark it after. The 小程序's claim is too (claims.via), answered with
+ * VIA_WRITTEN_HEADER when it was; otherwise its route marks it after.
  */
 export const VIA_HEADER = "X-Hb-Via";
 export const VIA_WRITTEN_HEADER = "X-Hb-Via-Written";
+
+/** VIA_HEADER's word, or undefined for any other. */
+export function claimViaOf(headers: Headers): ClaimVia | undefined {
+  const via = headers.get(VIA_HEADER);
+  return via === "mini" || via === "token" ? via : undefined;
+}
 
 /** At most this many shares are written in one turn of a 红包's line. */
 export const CLAIM_BATCH = 20;
@@ -1602,6 +1613,8 @@ export async function claimActivity(
   humanVerified = false,
   /** 代码判定: told when its code's failures pause it; 联网 (session.ts). */
   hooks: JudgeHooks = {},
+  /** Where it was sent from: a draw's sign-up is written saying so. */
+  via?: ClaimVia,
 ) {
   await refreshActivityLifecycle(env, activityId);
   const activity = await findActivity(env, activityId);
@@ -1620,6 +1633,7 @@ export async function claimActivity(
       input,
       executionPolicy,
       humanVerified,
+      via,
     );
   }
   if (input.participationMode === "code") {
