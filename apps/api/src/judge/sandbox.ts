@@ -3,12 +3,20 @@
 // no secrets (docs/programmable-hongbao-design.md §4, §7). Its network is
 // none, or for a 联网 红包 the gateway (gateway.ts, §9.7).
 import { JUDGE_PROTOCOL } from "@hb/contracts";
-import type { FetchAnswer, Submission, WakeInput } from "../../../../kit/judge";
+import type {
+  FetchAnswer,
+  HookName,
+  Submission,
+  WakeInput,
+} from "../../../../kit/judge";
 import frozenV1 from "../../../../kit/runtime/frozen/v1.json";
 import frozenV2 from "../../../../kit/runtime/frozen/v2.json";
 import frozenV3 from "../../../../kit/runtime/frozen/v3.json";
 import frozenV4 from "../../../../kit/runtime/frozen/v4.json";
+import frozenV5 from "../../../../kit/runtime/frozen/v5.json";
 import {
+  HOOK_LIMITS,
+  HOOKS,
   LIMITS,
   NETWORK_LIMITS,
   sha256Text,
@@ -17,8 +25,9 @@ import type { ApiBindings } from "../env";
 import runtime from "./runtime.generated.json";
 
 /**
- * Protocol v4: this runtime on this compatibility date with nodejs_compat.
- * v1's, v2's and v3's runtimes are kept as 红包 opened with them.
+ * Protocol v5: this compatibility date with nodejs_compat. A judge.js with
+ * judge() runs beside its protocol's runtime as 红包 opened with it; one with
+ * hooks (docs/judge-hooks-design.md §1) beside runtime.generated.json.
  */
 export { JUDGE_PROTOCOL };
 
@@ -35,6 +44,7 @@ export const WAKE_WAIT_MS = 3000;
  * output comes with it when kept.
  */
 const WAKE_REPLY_BYTES = LIMITS.wakeBytes + 1024;
+const HOOK_REPLY_BYTES = HOOK_LIMITS.answerBytes + 64 * 1024;
 const WAKE_LOG_BYTES = 3 * 1024 * 1024;
 /**
  * A 联网 judgment or wake(), all of it (§9.3). Its requests are waited for;
@@ -101,10 +111,9 @@ const runtimeModules: Record<number, Record<string, { js: string }>> = {
   2: modulesOf(frozenV2),
   3: modulesOf(frozenV3),
   4: modulesOf(frozenV4),
-  // Protocol 5 (docs/multi-prize-design.md) is kit/runtime as it is now;
-  // the site moves to it with its per-person table (step 2).
-  5: modulesOf(runtime),
+  5: modulesOf(frozenV5),
 };
+const hookModules = modulesOf(runtime);
 
 /**
  * The isolate's ID: the protocol and the code's fingerprint, so a day's
@@ -122,21 +131,28 @@ export function sandboxId(
   return `judge:v${protocol}:${fingerprint}${networkedFor ? `:${networkedFor}` : ""}${fresh > 0 ? `:${fresh}` : ""}`;
 }
 
-let runtimeRelease: string | undefined;
+const releases = new Map<object, string>();
+const releaseOf = (copy: Record<string, string>) => {
+  let release = releases.get(copy);
+  if (release === undefined) {
+    release = sha256Text(JSON.stringify(copy)).slice(0, 8);
+    releases.set(copy, release);
+  }
+  return release;
+};
 
 /**
  * What the loader keeps an isolate by: its sandboxId and, on the current
  * protocol, which runtime this release gives it. An isolate loaded before a
  * release can still be handed out after it, and an older main.mjs takes a
- * request it does not know (wake, docs/judge-wake-design.md §1) for a
- * judgment and throws. Earlier protocols' runtimes are frozen and never
- * change. 用量 stays by sandboxId, so the day of a release may have a few
- * 份 more than it counts.
+ * request it does not know for something else. Earlier protocols' runtimes
+ * are frozen and never change; so is judge()'s on this one, whose ID is what
+ * it was before the hooks. 用量 stays by sandboxId, so the day of a release
+ * may have a few 份 more than it counts.
  */
-function loaderId(id: string, protocol: number) {
-  if (protocol !== JUDGE_PROTOCOL) return id;
-  runtimeRelease ??= sha256Text(JSON.stringify(runtime)).slice(0, 8);
-  return `${id}@${runtimeRelease}`;
+function loaderId(id: string, protocol: number, hooks: boolean) {
+  if (hooks) return `${id}@h${releaseOf(runtime)}`;
+  return protocol === JUDGE_PROTOCOL ? `${id}@${releaseOf(frozenV5)}` : id;
 }
 
 /**
@@ -144,21 +160,35 @@ function loaderId(id: string, protocol: number) {
  * out through `outbound`, the gateway made for this 红包 (`live`).
  */
 export type JudgeNetwork =
-  | { mode: "mock"; list: string[] | null; answers: readonly FetchAnswer[] }
+  | {
+      mode: "mock";
+      list: string[] | null;
+      answers: readonly FetchAnswer[];
+      elsewhere?: boolean;
+    }
   | {
       mode: "live";
       list: string[];
       activityId: string;
       outbound: Fetcher;
-    };
+    }
+  /** This hook asks nothing, though another may (`only`). */
+  | { mode: "none"; elsewhere: true };
 
 /** The network a run has, as main.mjs is told it. */
 const networkBody = (network?: JudgeNetwork) =>
   !network
     ? null
     : network.mode === "mock"
-      ? { list: network.list, mode: "mock", answers: network.answers }
-      : { list: network.list, mode: "live" };
+      ? {
+          list: network.list,
+          mode: "mock",
+          answers: network.answers,
+          ...(network.elsewhere ? { elsewhere: true } : {}),
+        }
+      : network.mode === "none"
+        ? { list: null, mode: "live", elsewhere: true }
+        : { list: network.list, mode: "live" };
 
 /**
  * A test's requests (written answers only: a claim's or a 定时更新's are the
@@ -181,6 +211,8 @@ export type JudgeRun = {
   waitMs?: number;
   /** The protocol the 红包 runs (JUDGE_PROTOCOL for a deploy). */
   protocol?: number;
+  /** Its judge.js is written with hooks: another runtime (loaderId). */
+  hooks?: boolean;
   network?: JudgeNetwork;
   /**
    * When to give up, if not after `waitMs`: a 联网 judgment's or wake()'s
@@ -237,18 +269,20 @@ function judgeEntrypoint(
   env: ApiBindings,
   run: Pick<
     JudgeRun,
-    "code" | "fingerprint" | "fresh" | "protocol" | "network"
+    "code" | "fingerprint" | "fresh" | "protocol" | "hooks" | "network"
   >,
   cpuMs = CPU_MS,
 ) {
   const protocol = run.protocol ?? JUDGE_PROTOCOL;
-  const modules = runtimeModules[protocol];
+  const hooks = run.hooks === true;
+  const modules = hooks ? hookModules : runtimeModules[protocol];
   if (!modules) throw new Error(`No runtime for protocol ${protocol}`);
   const live = run.network?.mode === "live" ? run.network : null;
   return env.LOADER.get(
     loaderId(
       sandboxId(run.fingerprint, run.fresh, protocol, live?.activityId),
       protocol,
+      hooks,
     ),
     async () => ({
       compatibilityDate: COMPATIBILITY_DATE,
@@ -273,7 +307,7 @@ export async function warmJudge(
   env: ApiBindings,
   run: Pick<
     JudgeRun,
-    "code" | "fingerprint" | "fresh" | "protocol" | "network"
+    "code" | "fingerprint" | "fresh" | "protocol" | "hooks" | "network"
   >,
 ) {
   const entrypoint = judgeEntrypoint(env, run);
@@ -303,7 +337,7 @@ export async function warmJudge(
  */
 export async function describeJudge(
   env: ApiBindings,
-  run: Pick<JudgeRun, "code" | "fingerprint" | "fresh">,
+  run: Pick<JudgeRun, "code" | "fingerprint" | "fresh" | "hooks">,
 ): Promise<
   | { described: Record<string, unknown> | null }
   | { failure: SandboxFailure; detail: string }
@@ -387,7 +421,13 @@ async function askJudge(
   env: ApiBindings,
   run: Pick<
     JudgeRun,
-    "code" | "fingerprint" | "fresh" | "protocol" | "network" | "timer"
+    | "code"
+    | "fingerprint"
+    | "fresh"
+    | "protocol"
+    | "hooks"
+    | "network"
+    | "timer"
   >,
   body: Record<string, unknown>,
   name: string,
@@ -487,7 +527,7 @@ export async function askedTwice<T extends object>(ask: () => Promise<T>) {
  */
 export function checkParamsInJudge(
   env: ApiBindings,
-  run: Pick<JudgeRun, "code" | "fingerprint" | "fresh">,
+  run: Pick<JudgeRun, "code" | "fingerprint" | "fresh" | "hooks">,
   input: { params: unknown; hongbao: unknown },
 ) {
   return askJudge(env, run, { check: { ...input, now: Date.now() } }, "check");
@@ -500,7 +540,7 @@ export function checkParamsInJudge(
  */
 export function explainParamsInJudge(
   env: ApiBindings,
-  run: Pick<JudgeRun, "code" | "fingerprint" | "fresh">,
+  run: Pick<JudgeRun, "code" | "fingerprint" | "fresh" | "hooks">,
   input: { params: unknown; hongbao: unknown },
 ) {
   return askJudge(
@@ -556,6 +596,47 @@ export function wakeInJudge(
     loading,
     bytes: WAKE_REPLY_BYTES + (capture ? WAKE_LOG_BYTES : 0),
   });
+}
+
+/**
+ * One hook once (docs/judge-hooks-design.md §2), at `input.now`, its
+ * randomness drawn from `seeds`: what it answered (for readHookAnswer), or
+ * how it failed, as wakeInJudge says it. A submission's hooks have a
+ * judgment's time; the rest, wake()'s.
+ */
+export function hookInJudge(
+  env: ApiBindings,
+  run: Pick<
+    JudgeRun,
+    | "code"
+    | "fingerprint"
+    | "fresh"
+    | "protocol"
+    | "capture"
+    | "network"
+    | "timer"
+  >,
+  hook: {
+    name: HookName;
+    input: object;
+    seeds: { random: string; user?: string };
+  },
+  loading = false,
+): Promise<AskOutcome> {
+  const capture = run.capture === true;
+  const submits = HOOKS[hook.name] === "submit";
+  return askJudge(
+    env,
+    { ...run, hooks: true },
+    { hook, capture, network: networkBody(run.network) },
+    hook.name,
+    {
+      waitMs: submits ? JUDGE_WAIT_MS : WAKE_WAIT_MS,
+      cpuMs: submits ? CPU_MS : WAKE_CPU_MS,
+      loading,
+      bytes: HOOK_REPLY_BYTES + (capture ? WAKE_LOG_BYTES : 0),
+    },
+  );
 }
 
 /**

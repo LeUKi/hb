@@ -7,21 +7,29 @@
 // limited, so each judgment is cut off by the clock instead: past 1 second
 // it is a timeout (going out with --live, past the site's 5; wake(), past
 // 3), and workerd is thrown away and started afresh, as the site moves to a
-// new sandbox after one.
+// new sandbox after one. A judge.js written with hooks (docs/judge-hooks-
+// design.md) runs on the runtime beside this file; one with judge(), on the
+// runtime it always had (runtime/frozen/v5.json).
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import {
+  hookRunMs,
   keyParams,
   keyTarget,
+  mixedStyles,
   NETWORK_LIMITS,
+  namesHooks,
   paramValues,
   readCheckAnswer,
   readDeclarations,
   readExplainAnswer,
+  readHookDeclarations,
   readNetwork,
   readSetup,
+  resolveHookNetwork,
   resolveNetwork,
+  styleOf,
   TEST_HONGBAO_ID,
   tokenAddresses,
   VIEW_PROTOCOL,
@@ -32,11 +40,13 @@ import { LOCAL_JUDGE } from "./signer.mjs";
 /** Protocol v5: this runtime on this compatibility date with nodejs_compat. */
 export const PROTOCOL = 5;
 export const COMPATIBILITY_DATE = "2026-09-01";
-/** What runs beside judge.js, as hb's scripts/judge-runtime.ts copies it to the site. */
+/** What runs beside a judge.js with hooks, as hb's scripts/judge-runtime.ts copies it to the site. */
 export const SANDBOX_MODULES = Object.freeze([
   "main.mjs",
   "prelude.mjs",
   "tools.mjs",
+  "hooks.mjs",
+  "reading.mjs",
   "codes.mjs",
   "hash.mjs",
   "money.mjs",
@@ -44,7 +54,6 @@ export const SANDBOX_MODULES = Object.freeze([
   "random.mjs",
   "text.mjs",
   "time.mjs",
-  "verdict.mjs",
 ]);
 export const TIMEOUT_MS = 1000;
 /** wake() has longer, as on the site (docs/judge-wake-design.md §1). */
@@ -71,13 +80,13 @@ async function loadMiniflare() {
 }
 
 /**
- * The modules of the Dynamic Worker: .js names are modules there. An
- * earlier protocol's are its runtime as 红包 opened with it, kept frozen,
- * for replaying their records.
+ * The modules of the Dynamic Worker: .js names are modules there. A judge.js
+ * with judge() has its protocol's runtime as 红包 opened with it, kept
+ * frozen: so today's answers, and a replay's, are the site's.
  */
-function modulesWith(code, protocol) {
+function modulesWith(code, protocol, style) {
   const modules = {};
-  if (protocol < PROTOCOL) {
+  if (style === "judge") {
     const frozen = JSON.parse(
       readFileSync(new URL(`frozen/v${protocol}.json`, runtimeDir), "utf8"),
     );
@@ -159,8 +168,23 @@ function networkOf(answer) {
  * `token` (`{ iss, sender, kid, jwk }`, §12.5). `protocol` 1 runs the first protocol's runtime,
  * which has no network. `close()` stops workerd. Call close when done, or
  * the process stays.
+ *
+ * A judge.js with hooks (`style` "hooks") has `hook(name, input, seeds,
+ * answers)` in place of run, setup and wake; one with both a judge() and
+ * hooks (`style` "mixed") only its problems.
  */
-export async function openSandbox(
+export async function openSandbox(code, options = {}) {
+  const { protocol = PROTOCOL } = options;
+  // A name may be only in a comment: what it exports says which it is.
+  if (protocol < PROTOCOL || !namesHooks(code))
+    return openWith(code, options, "judge");
+  const sandbox = await openWith(code, options, "hooks");
+  if (sandbox.style !== "judge") return sandbox;
+  await sandbox.close();
+  return openWith(code, options, "judge");
+}
+
+async function openWith(
   code,
   {
     live = false,
@@ -169,7 +193,8 @@ export async function openSandbox(
     params = {},
     token = null,
     local = null,
-  } = {},
+  },
+  style,
 ) {
   const { Miniflare, convertV4MiniflareOptions } = await loadMiniflare();
   // The list the gateway lets out, known once judge.js is read; the 密钥
@@ -189,9 +214,9 @@ export async function openSandbox(
           modules: [{ type: "ESModule", path: "host.mjs", contents: host }],
           compatibilityDate: COMPATIBILITY_DATE,
           bindings: {
-            ID: `judge:v${protocol}:${fingerprintOf(code)}${live ? ":live" : ""}`,
+            ID: `${style}:v${protocol}:${fingerprintOf(code)}${live ? ":live" : ""}`,
             COMPATIBILITY_DATE,
-            MODULES: modulesWith(code, protocol),
+            MODULES: modulesWith(code, protocol, style),
             LIVE: live,
           },
           serviceBindings: { GATEWAY: "judge-gateway" },
@@ -210,6 +235,7 @@ export async function openSandbox(
             HONGBAO: TEST_HONGBAO_ID,
             TOKEN: JSON.stringify(signing),
             LOCAL: local ?? "",
+            HOOKS: style === "hooks",
           },
         },
       ],
@@ -238,11 +264,23 @@ export async function openSandbox(
       : await ask(runtime, JSON.stringify({ describe: true })).catch(
           () => null,
         );
-  const network = networkOf(answer);
+  const hooked =
+    style === "hooks" ? readHookDeclarations(described(answer)) : null;
+  // What is there when the code answers nothing its tests say (load, hung).
+  const found =
+    style === "judge" || !described(answer) || described(answer).error
+      ? style
+      : styleOf(described(answer));
+  const network = !hooked
+    ? networkOf(answer)
+    : hooked.networkProblems.length > 0
+      ? { problems: hooked.networkProblems }
+      : { list: hooked.network };
   // The third protocol's meta, params, hongbao and check; the fourth's setup.
-  const declarations = readDeclarations(
-    protocol >= 3 ? described(answer) : null,
-  );
+  const declarations =
+    hooked ?? readDeclarations(protocol >= 3 ? described(answer) : null);
+  if (found === "mixed")
+    declarations.problems = [mixedStyles(described(answer))];
   const list = "list" in network ? network.list : null;
   // Each 地址参数 as simulate.json fills it; one it gets wrong is said
   // where its params are read.
@@ -287,6 +325,26 @@ export async function openSandbox(
     live && addresses
       ? { list: addresses, mode: "live" }
       : { list: resolveNetwork(list, values), mode: "mock", answers };
+
+  /**
+   * The same of one hook: what it may ask by the `only` of each address,
+   * or that only another may.
+   */
+  const hookNetworkFor = (name, values, answers) => {
+    const { names, only } = declarations.hooks;
+    const mine =
+      resolveHookNetwork(
+        list,
+        only,
+        names,
+        live && addresses ? filled.values : values,
+      )?.[name] ?? null;
+    return {
+      list: mine,
+      ...(mine === null && list !== null ? { elsewhere: true } : {}),
+      ...(live && addresses ? { mode: "live" } : { mode: "mock", answers }),
+    };
+  };
 
   // A judgment that will not end keeps workerd busy: start a new one.
   const restart = async () => {
@@ -430,7 +488,7 @@ export async function openSandbox(
    * logs? }` or `{ failure, detail, logs? }`; what a wake() asked of its
    * `network` with it, as run() says it.
    */
-  async function askAlone(name, asked, waitMs, network) {
+  async function askAlone(name, asked, waitMs, network, called = name) {
     if (hung)
       return {
         failure: "timeout",
@@ -446,14 +504,18 @@ export async function openSandbox(
         await restart();
         return {
           failure: "timeout",
-          detail: `${name} 超过 ${waitMs / 1000} 秒没有返回`,
+          detail: `${called} 超过 ${waitMs / 1000} 秒没有返回`,
         };
       }
       if (typeof body.host === "string") return failureOf(body.host);
       const said = saidBy(body);
       if (body.error)
         return { failure: body.error.kind, detail: body.error.detail, ...said };
-      return { answer: body.answer ?? null, ...said };
+      return {
+        answer: body.answer ?? null,
+        ...(body.bytes !== undefined ? { bytes: body.bytes } : {}),
+        ...said,
+      };
     } catch (error) {
       await restart();
       return {
@@ -497,12 +559,32 @@ export async function openSandbox(
       networkFor(input.params, answers),
     );
 
+  /**
+   * One hook once (docs/judge-hooks-design.md §2): `{ answer, bytes?, logs? }`
+   * or `{ failure, detail, logs? }`, what it asked of its `network` with it,
+   * its randomness drawn from `seeds` (`{ random, user? }`). Its fetch() gets
+   * `answers`, or with `live` goes out.
+   */
+  async function hook(name, input, seeds, answers = []) {
+    const online = hookNetworkFor(name, input.params, answers);
+    const asked = await askAlone(
+      "hook",
+      { name, input, seeds },
+      live && online.list
+        ? Math.max(hookRunMs(name), NETWORK_LIMITS.judgmentMs)
+        : hookRunMs(name),
+      online,
+      name,
+    );
+    return asked;
+  }
+
   return {
-    run,
+    /** "judge", "hooks", or "mixed", which runs nothing. */
+    style: found,
+    ...(style === "hooks" ? { hook } : { run, setup, wake }),
     check,
     explain,
-    setup,
-    wake,
     /** What judge.js exports as `network`: `{ list }` or `{ problems }`. */
     network,
     /** Its addresses with `params` filled in: null when none. */

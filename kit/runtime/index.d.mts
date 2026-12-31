@@ -1,6 +1,16 @@
 import type {
+  Backend,
   FetchAnswer,
   HongbaoRules,
+  HookHongbao,
+  HookInput,
+  HookName,
+  HookNetwork,
+  HookOpening,
+  HookPlayer,
+  HookTestCase,
+  HookTestStep,
+  HookTools,
   Json,
   JudgeNote,
   JudgeRecords,
@@ -10,9 +20,12 @@ import type {
   ParamProblem,
   ParamRef,
   Params,
+  PlayersInput,
   Random,
   SetupTools,
   Submission,
+  SubmitInput,
+  SubmitTools,
   TestCase,
   Tools,
   View,
@@ -174,6 +187,426 @@ export function createSetupTools(
   },
   seed: string,
 ): { tools: SetupTools; next: () => number };
+
+/** A hook's: with `seeds.user`, a submission's, userRandom too. */
+export function createHookTools(
+  input: {
+    hongbao: Pick<HookHongbao, "total" | "step"> & { unclaimed?: number };
+    claims?: readonly unknown[];
+    now: number;
+  },
+  seeds: HookSeeds,
+): { tools: HookTools | SubmitTools; next: () => number };
+
+// hooks.mjs (docs/judge-hooks-design.md)
+export type HookFamily = "submit" | "alone" | "open" | "end";
+export const HOOKS: Readonly<Record<HookName, HookFamily>>;
+export const HOOK_NAMES: readonly HookName[];
+export const HOOK_LIMITS: Readonly<{
+  others: number;
+  people: number;
+  endPeople: number;
+  messageCharacters: number;
+  longMessageCharacters: number;
+  announces: number;
+  timers: number;
+  reminders: number;
+  reminderTitleCharacters: number;
+  keyCharacters: number;
+  retryAfterMin: number;
+  retryAfterMax: number;
+  retryWindowMs: number;
+  answerBytes: number;
+}>;
+/** The clock a run has, but for waiting on its requests. */
+export function hookRunMs(name: HookName): number;
+/** Whether a source names any hook at all, in a comment too. */
+export function namesHooks(source: string): boolean;
+export function isBackend(name: HookName): boolean;
+/** A person's timer waiting: its name and when it is due. */
+export type HookTimer = { key: string; at: number };
+export type HookReminder = {
+  key: string;
+  at: number;
+  title: string;
+  message: string;
+};
+/** One of an answer's `players`, read. */
+export type HookWrite = OwnChange & {
+  id: number;
+  add: number;
+  settle: boolean;
+  message?: string;
+  notify: boolean;
+  last: boolean;
+  /** Each asked for at `at`, null taking it back. */
+  timers: { key: string; at: number | null }[];
+  /** All of them from now on (keptReminders); null when not written. */
+  reminders: HookReminder[] | null;
+  announce?: string;
+};
+export type HookReading = {
+  /** onUserJoin's: why they may not join; nothing else is said. */
+  refuse: string | null;
+  /** onHongbaoEnd's: run it again in this many seconds; nothing else is said. */
+  retryAfter: number | null;
+  /** A submission's own person; null for the rest. */
+  self: HookWrite | null;
+  others: HookWrite[];
+  state: StateChange;
+  view: ViewChange;
+  timer: { keep: true } | { keep: false; value: number | null };
+  notices: number | null;
+  reveal: Record<string, number> | null;
+  end: boolean;
+};
+export function readHookAnswer(
+  raw: unknown,
+  hook: HookName,
+  options?: { selfId?: number; canRetry?: boolean },
+): { error: { kind: "invalid"; detail: string } } | HookReading;
+export function hookPeopleProblem(
+  hook: HookName,
+  others: readonly { id: number }[],
+  standing: (id: number) => "unknown" | "settled" | "out" | null,
+): string | null;
+/** Adds moved, what is taken off first; `short` is what the pool could not give. */
+export function moveHookMoney(
+  unclaimed: number,
+  moves: readonly { id: number; pending: number; add: number }[],
+  maxEach?: number,
+): {
+  moves: { id: number; before: number; after: number; short?: number }[];
+  unclaimed: number;
+};
+/** When a timer asked for at `asked` comes due; null when not before the end. */
+export function timerTime(
+  asked: number | null | undefined,
+  when: { now: number; endsAt: number },
+): number | null;
+export function timersAfter(
+  waiting: readonly HookTimer[],
+  written: HookWrite["timers"],
+  when: { now: number; endsAt: number },
+): { timers: HookTimer[] } | { error: string };
+export function keptReminders(
+  list: readonly HookReminder[],
+  when: { now: number; endsAt: number },
+): { reminders: HookReminder[]; cut: number };
+
+// declared.mjs
+/** What { describe: true } of the hooks' runtime says of a judge.js's style. */
+export function styleOf(answer: unknown): "judge" | "hooks" | "mixed" | "none";
+/** Why one written both ways is not taken. */
+export function mixedStyles(answer: unknown): string;
+/** What a version with hooks keeps of them. */
+export type DeclaredHooks = {
+  names: HookName[];
+  backend: Backend | null;
+  /** For each entry of `network`, the hooks that may ask it; null for all. */
+  only: (HookName[] | null)[];
+};
+export function readHookDeclarations(answer: unknown): Declarations & {
+  hooks: DeclaredHooks;
+  network: NetworkEntry[] | null;
+  networkProblems: string[];
+};
+export function hooksOf(
+  names: readonly HookName[],
+  family: HookFamily,
+): HookName[];
+
+// hook-scenario.mjs
+/** A submission's two, or one alone. */
+export type HookSeeds = { random: string; user?: string };
+export type HookRefusal =
+  | "ended"
+  | "settled"
+  | "joined"
+  | "not-joined"
+  | "full";
+export type HookSource = "viewer" | "token" | "backend";
+type HookUser = Pick<HookPlayer, "id" | "username"> &
+  Partial<Pick<HookPlayer, "name" | "avatar" | "level">>;
+/** One person's part in a 红包 with hooks. */
+export type HookPerson = {
+  user: Omit<HookPlayer, "attempts" | "pending" | "state">;
+  attempts: number;
+  pending: number;
+  settled: number | null;
+  state: Json;
+  view: View | null;
+  param: string | null;
+  input: string;
+  timers: HookTimer[];
+  reminders: HookReminder[];
+};
+export type HookScenario = {
+  hooks: HookName[];
+  hongbao: Pick<HookHongbao, "total" | "openedAt" | "endsAt"> & {
+    title?: string;
+    raised?: number;
+    points?: TestPoints | null;
+    units?: Pick<HookHongbao, "unit" | "step" | "points">;
+    maxEach?: number;
+  };
+  params: Params;
+  hongbaoId?: string;
+  secret: string | null;
+  claims: Submission["claims"];
+  paid: number;
+  pending: number;
+  state: Json;
+  view: View | null;
+  people: Map<number, HookPerson>;
+  timer: number | null;
+  notices: number;
+  runs: number;
+  declared: readonly ParamDeclaration[] | null;
+  shown: RevealedRows | null;
+  ending: {
+    reason: "deadline" | "sender";
+    at: number;
+    firstRunAt: number | null;
+  } | null;
+  ended: boolean;
+  endedBy: "judge" | "empty" | "deadline" | "sender" | null;
+};
+export function startHookScenario(input: {
+  hooks: readonly HookName[];
+  hongbao: HookScenario["hongbao"];
+  claims?: Submission["claims"];
+  players?: (Partial<Omit<HookPerson, "user" | "settled">> & {
+    user: HookUser;
+  })[];
+  params?: Params;
+  state?: Json;
+  view?: View | null;
+  hongbaoId?: string;
+  secret?: string | null;
+  timer?: number | null;
+  notices?: number;
+  runs?: number;
+  declared?: readonly ParamDeclaration[] | null;
+  shown?: RevealedRows | null;
+}): HookScenario;
+export function hookUnclaimed(scenario: HookScenario): number;
+export function hookStanding(
+  scenario: HookScenario,
+  id: number,
+): "unknown" | "settled" | null;
+export function hookRefusal(
+  scenario: HookScenario,
+  hook: HookName,
+  id: number,
+): HookRefusal | null;
+export function hookHongbao(
+  scenario: HookScenario,
+  title?: string,
+): HookHongbao;
+export function hookPlayer(
+  person: Pick<HookPerson, "user" | "attempts" | "pending" | "state">,
+): HookPlayer;
+/** What one run moved. */
+export type HookMoves = {
+  /** A submission's own person first. */
+  moves: {
+    id: number;
+    username: string;
+    before: number;
+    after: number;
+    add: number;
+    /** What the pool could not give. */
+    short?: number;
+    settle: boolean;
+    message?: string;
+    notify: boolean;
+    last: boolean;
+    announce?: string;
+    /** Reminders past the most a person may have. */
+    cut?: number;
+  }[];
+  settled: { id: number; username: string; amount: number }[];
+  ended: HookScenario["endedBy"];
+};
+export function endHookScenario(
+  scenario: HookScenario,
+  by: NonNullable<HookScenario["endedBy"]>,
+  at: number,
+): HookMoves["settled"];
+/** Who was settled with, or null while onHongbaoEnd is to run first. */
+export function closeHookScenario(
+  scenario: HookScenario,
+  reason: "deadline" | "sender",
+  at: number,
+): HookMoves["settled"] | null;
+export function canRetryEnd(scenario: HookScenario, at: number): boolean;
+export function raiseHookScenario(scenario: HookScenario, amount: number): void;
+export function nextTimer(
+  scenario: HookScenario,
+  now?: number,
+): {
+  hook: "onUserTimer" | "onHongbaoTimer";
+  at: number;
+  due: { person: HookPerson; due: HookTimer[] }[];
+} | null;
+export function submitInput(
+  scenario: HookScenario,
+  next: {
+    user: HookUser;
+    input?: string;
+    param?: string | null;
+    source?: HookSource;
+    now: number;
+    title?: string;
+  },
+): SubmitInput;
+export function aloneInput(
+  scenario: HookScenario,
+  hook: HookName,
+  next: { now: number; title?: string } & Record<string, unknown>,
+): HookInput | PlayersInput;
+export function hookSeeds(
+  scenario: HookScenario,
+  hook: HookName,
+  player?: Pick<HookPlayer, "id" | "attempts">,
+): HookSeeds;
+export function hookAnswerProblem(
+  scenario: HookScenario,
+  hook: HookName,
+  reading: HookReading,
+  at: { now: number; self?: { id: number } },
+): string | null;
+export function advanceHook(
+  scenario: HookScenario,
+  hook: HookName,
+  reading: HookReading,
+  ran: { at: number; player?: HookPlayer; input?: string },
+): HookMoves;
+/** The sandbox: one run of one hook, its requests answered from `answers`. */
+export type HookSandbox = (
+  hook: HookName,
+  input: HookInput,
+  seeds: HookSeeds,
+  answers?: readonly FetchAnswer[],
+) => Promise<WakeSandboxAnswer & { bytes?: number }>;
+export type HookRun = {
+  hook: HookName;
+  at: number;
+  input: HookInput;
+  seeds: HookSeeds;
+  answer: WakeSandboxAnswer & { bytes?: number };
+  ms: number;
+  reading?: HookReading | { error: { kind: "invalid"; detail: string } };
+  /** What it moved: none when it failed, or said refuse or retryAfter. */
+  ledger?: HookMoves;
+};
+export function runHook(
+  scenario: HookScenario,
+  hook: HookName,
+  next: {
+    at?: number;
+    title?: string;
+    user?: HookUser;
+    input?: string;
+    param?: string | null;
+    source?: HookSource;
+    fetch?: readonly FetchAnswer[];
+  } & Record<string, unknown>,
+  run: HookSandbox,
+): Promise<{ refused: HookRefusal | "none" | "early" } | HookRun>;
+
+// hook-testing.mjs
+/** A test as read: its steps, `single` where it was written on the test itself. */
+export type HookTest = Omit<HookTestCase, "steps"> & {
+  steps: HookTestStep[];
+  single?: true;
+};
+export function readHookTests(
+  text: string,
+  names: readonly HookName[],
+): { tests: HookTest[] } | { problem: string };
+/** The tests onHongbaoEnd asks for before it may be deployed, one line each missing. */
+export function hookTestProblems(
+  tests: readonly HookTest[],
+  names: readonly HookName[],
+  online: boolean,
+): string[];
+/** What an author may have forgotten, one line each: no reason not to deploy. */
+export function hookReminders(
+  declared: { hooks: DeclaredHooks; network: NetworkEntry[] | null },
+  tests: readonly HookTest[],
+  bytes?: number,
+): string[];
+/** “第 2 步（onUserSubmit，小明）”. */
+export function hookStepName(
+  index: number,
+  step: { hook?: HookName; who?: string },
+): string;
+/** One person after a run, as expect.player and expect.people say it. */
+export type HookPersonActual = {
+  add?: number;
+  short?: number;
+  pending: number;
+  settled?: number;
+  state?: Json;
+  view?: View;
+  param?: string;
+  message?: string;
+  notify?: true;
+  last?: true;
+  announce?: string;
+  timers?: Record<string, string>;
+  reminders?: string[];
+};
+export type HookActual = {
+  player?: HookPersonActual;
+  people?: Record<string, HookPersonActual>;
+  state?: Json;
+  view?: View;
+  timer?: string;
+  notices?: number;
+  reveal?: Record<string, number>;
+  end?: true;
+  refuse?: string;
+  retryAfter?: number;
+};
+export type HookTestRun = Pick<
+  TestRun,
+  "passed" | "problem" | "ms" | "logs" | "failure" | "unstable"
+> & {
+  actual?: HookActual;
+  steps?: {
+    hook: HookName;
+    who?: string;
+    input?: string;
+    at?: number;
+    passed: boolean;
+    problem?: string;
+    actual?: HookActual;
+    ms: number;
+    logs?: string[];
+  }[];
+  /** The most one answer came to, as JSON. */
+  bytes?: number;
+};
+/** check(), told a 红包 without the old style's numbers. */
+export type RunHookCheck = (
+  params: Params,
+  hongbao: HookOpening,
+) => ReturnType<RunCheck>;
+export function runHookTest(
+  test: HookTest,
+  run: HookSandbox,
+  options: {
+    hooks: readonly HookName[];
+    params?: readonly ParamDeclaration[];
+    check?: RunHookCheck;
+    points?: boolean;
+    raise?: boolean;
+    twice?: boolean;
+  },
+): Promise<HookTestRun>;
 
 // verdict.mjs
 export const LIMITS: Readonly<{
@@ -381,6 +814,33 @@ export function isParamEntry(entry: unknown): entry is ParamRef;
 export function readNetwork(
   value: unknown,
 ): { list: NetworkEntry[] | null } | { problems: string[] };
+/** What differs for a judge.js with hooks (docs/judge-hooks-design.md §3). */
+export const HOOK_NETWORK: Readonly<{ responseBytes: number; spareMs: number }>;
+export const HOOK_REASONS: Readonly<
+  Record<"ended" | "responseTooBig" | "notHere", string>
+>;
+export function readHookNetwork(
+  value: HookNetwork | unknown,
+  hooks: readonly HookName[],
+):
+  | { list: NetworkEntry[] | null; only: DeclaredHooks["only"] }
+  | { problems: string[] };
+/** What each hook may ask in one 红包, those that may ask nothing left out. */
+export type HookAddresses = Partial<Record<HookName, string[]>>;
+export function resolveHookNetwork(
+  list: readonly NetworkEntry[] | null | undefined,
+  only: DeclaredHooks["only"],
+  hooks: readonly HookName[],
+  values: Readonly<Record<string, unknown>> | null | undefined,
+): HookAddresses | null;
+export function readBackend(
+  value: unknown,
+): { backend: Backend | null } | { problem: string };
+/** The origin that may push to one 红包, or null. */
+export function resolveBackend(
+  backend: Backend | null | undefined,
+  values: Readonly<Record<string, unknown>> | null | undefined,
+): string | null;
 /** The addresses written out in `network`. */
 export function fixedAddresses(
   list: readonly NetworkEntry[] | null | undefined,

@@ -1,0 +1,110 @@
+{
+  "tests": [
+    {
+      "name": "参加、领、补发、封矿",
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {
+            "player": {
+              "message": "进来了",
+              "timers": { "hold": "2026-10-24T12:10:00+08:00" }
+            },
+            "state": { "joined": 1 },
+            "notices": 1
+          }
+        },
+        { "hook": "onUserJoin", "who": "小红", "expect": {} },
+        {
+          "who": "小明",
+          "input": "300",
+          "expect": {
+            "player": {
+              "settled": 300,
+              "message": "到账",
+              "timers": { "hold": null }
+            }
+          }
+        },
+        {
+          "hook": "onUserTimer",
+          "expect": {
+            "people": {
+              "小红": {
+                "message": "还没动",
+                "notify": true,
+                "announce": "睡着了",
+                "pending": 0
+              }
+            }
+          }
+        },
+        {
+          "hook": "onBackendUserEvent",
+          "who": "小红",
+          "input": "200",
+          "expect": { "player": { "settled": 200, "message": "补发到账" } }
+        },
+        {
+          "hook": "onBackendEvent",
+          "event": { "type": "mine.closed", "data": { "total": 9999 } },
+          "expect": { "end": false }
+        },
+        {
+          "hook": "onBackendEvent",
+          "event": { "type": "mine.closed", "data": { "total": 10000 } },
+          "expect": { "end": true }
+        }
+      ]
+    },
+    {
+      "name": "人满了",
+      "state": { "joined": 3 },
+      "hook": "onUserJoin",
+      "who": "小刚",
+      "expect": { "refuse": "人满了" }
+    },
+    {
+      "name": "正常结束",
+      "players": { "小明": {}, "小红": { "pending": 5 } },
+      "hook": "onHongbaoEnd",
+      "fetch": [
+        {
+          "url": "https://mine.example.com/end",
+          "json": { "done": true, "people": { "10001": 700 } }
+        }
+      ],
+      "expect": {
+        "people": {
+          "小明": { "settled": 700, "message": "收尾到账" },
+          "小红": { "settled": 5, "message": "没挖到" }
+        }
+      }
+    },
+    {
+      "name": "失败两次再好",
+      "players": { "小明": {} },
+      "steps": [
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            { "url": "https://mine.example.com/end", "error": "timeout" }
+          ],
+          "expect": { "retryAfter": 30 }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [{ "url": "https://mine.example.com/end", "status": 500 }],
+          "expect": { "retryAfter": 30 }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "at": "2026-10-25T12:03:00+08:00",
+          "fetch": [{ "url": "https://mine.example.com/end", "status": 500 }],
+          "expect": { "people": { "小明": { "settled": 0 } } }
+        }
+      ]
+    }
+  ]
+}

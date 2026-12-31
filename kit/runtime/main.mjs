@@ -1,38 +1,33 @@
-// The sandbox's entry: one request is one judgment. The site (and the kit)
-// sends { submission, seeds, capture, network } and gets back
-// { verdict, logs } or { error, logs }, with a test's requests when it
-// answered them (prelude.mjs). The secret seed never comes here, only this
-// submission's two seeds (seeds.mjs). { describe: true } asks what
-// judge.js exports besides judge — `network` (协议第 9 节), and from the
-// third version `meta`, `params`, `hongbao` and whether it has `check`
-// (docs/judge-square-design.md §3, §4), from the fourth whether it has
-// `setup` (docs/judge-page-design.md §2), and `form`, its author's own page
-// to fill the params on (docs/judge-wake-design.md §7.2) — for a deploy to
-// check.
+// The sandbox's entry: one request is one run of one hook (docs/judge-hooks-
+// design.md §2). The site (and the kit) sends { hook: { name, input, seeds },
+// capture, network } and gets back { answer, logs } or { error, logs }, with
+// a test's requests when it answered them (prelude.mjs). The secret seed
+// never comes here, only this run's: a submission's two (seeds.mjs
+// submissionSeed, userSeed), anything else's one as `random`.
+// { describe: true } asks what judge.js exports, for a deploy to check: the
+// data of DESCRIBED, which hooks it has, and whether it still has a judge(),
+// setup() or wake() — the old style, which never runs here but on the
+// runtime it always had (frozen/v5.json).
 // { check: { params, hongbao, now } } runs check(params, hongbao) once;
 // { explain: { params, hongbao, now } } runs explain(params, hongbao) once,
-// as a sender fills the form (docs/judge-square-design.md §3.3);
-// { setup: { params, hongbao, now, seed } } runs setup(params, hongbao,
-// tools) once, at opening, Math.random() drawn from `seed` (seeds.mjs);
-// { wake: { input, settled, seed } } runs wake(input, tools) once, when it
-// is due (docs/judge-wake-design.md §1), `settled` people paid so far.
-// Fourth protocol: an answer's view.data is one level below its state.
-// Fifth (docs/multi-prize-design.md §3): submission.player is this
-// person's own; an answer's others[i].view.data is three below its state.
+// as a sender fills the form (docs/judge-square-design.md §3.3).
 
+import { HOOK_LIMITS, HOOK_NAMES, HOOKS } from "./hooks.mjs";
 import { begin, finish } from "./prelude.mjs";
 import { createRandom } from "./random.mjs";
-import { createSetupTools, createTools } from "./tools.mjs";
-import { LIMITS, nestsDeeper } from "./verdict.mjs";
+import { LIMITS, nestsDeeper } from "./reading.mjs";
+import { createHookTools } from "./tools.mjs";
 
 /** The exports a deploy reads, as data. */
-const DESCRIBED = ["network", "meta", "params", "hongbao", "form"];
+const DESCRIBED = ["network", "backend", "meta", "params", "hongbao", "form"];
+/** What only the old style exports. */
+const OLD_STYLE = ["judge", "setup", "wake"];
 /** check() has no submission to seed it: Math.random() is the same for all. */
 const CHECK_SEED = "0".repeat(64);
 const encoder = new TextEncoder();
 
-// The sender's code loads at the first judgment, so the prelude has always
-// fixed the time, Math.random() and console before any of its lines run.
+// The sender's code loads at the first run, so the prelude has always fixed
+// the time, Math.random() and console before any of its lines run.
 let loading;
 
 function reply(body) {
@@ -48,9 +43,10 @@ function explain(error) {
 }
 
 /**
- * What judge.js exports besides judge, as JSON for the site to read: each
- * of DESCRIBED (null when absent; listed in `unreadable` when it does not
- * turn into JSON) and whether `check` is a function.
+ * What judge.js exports, as JSON for the site to read: each of DESCRIBED
+ * (null when absent; listed in `unreadable` when it does not turn into
+ * JSON), whether `check` and `explain` are functions, `hooks` by name
+ * (whether each is a function) and which of OLD_STYLE it has.
  */
 function exported(code) {
   const answer = { unreadable: [] };
@@ -66,22 +62,27 @@ function exported(code) {
       answer.unreadable.push(name);
     }
   }
-  for (const name of ["check", "setup", "explain", "wake"])
+  for (const name of ["check", "explain"])
     answer[name] =
       code[name] === undefined ? null : typeof code[name] === "function";
+  answer.hooks = Object.fromEntries(
+    HOOK_NAMES.filter((name) => code[name] !== undefined).map((name) => [
+      name,
+      typeof code[name] === "function",
+    ]),
+  );
+  answer.old = OLD_STYLE.filter((name) => code[name] !== undefined);
   return answer;
 }
 
 /** The JSON parts of an answer, where they are, deepest first. */
 function partsOf(answer) {
-  const others = Array.isArray(answer.others) ? answer.others : [];
+  const players = Array.isArray(answer.players) ? answer.players : [];
   return [
-    ...others.flatMap((other, index) => [
-      [`others 第 ${index + 1} 项的 view.data`, other?.view?.data],
-      [`others 第 ${index + 1} 项的 state`, other?.state],
+    ...players.flatMap((player, index) => [
+      [`players 第 ${index + 1} 项的 view.data`, player?.view?.data],
+      [`players 第 ${index + 1} 项的 state`, player?.state],
     ]),
-    ["player.view.data", answer.player?.view?.data],
-    ["player.state", answer.player?.state],
     ["view.data", answer.view?.data],
     ["state", answer.state],
   ];
@@ -89,8 +90,8 @@ function partsOf(answer) {
 
 /**
  * An answer nested too deep for JSON.stringify here on one machine and
- * not another: the same refusal for all (verdict.mjs, state's depth), or
- * null. `name` is what it answered for ("" for judge()).
+ * not another: the same refusal for all (reading.mjs, state's depth), or
+ * null.
  */
 function tooDeep(answer, name) {
   if (
@@ -102,73 +103,52 @@ function tooDeep(answer, name) {
   const [where] =
     partsOf(answer).find(([, part]) => nestsDeeper(part, LIMITS.stateDepth)) ??
     [];
-  const detail = where
-    ? `${where} 嵌套超过 ${LIMITS.stateDepth} 层`
-    : "返回的值转不成 JSON";
-  return { kind: "invalid", detail: name ? `${name} 的 ${detail}` : detail };
+  return {
+    kind: "invalid",
+    detail: `${name} 的返回：${
+      where ? `${where} 嵌套超过 ${LIMITS.stateDepth} 层` : "要能转成 JSON"
+    }`,
+  };
 }
 
-/**
- * setup() or wake() (`name`) once, called by `call`, with no one
- * submitting: its answer, at most `bytes` as JSON, or how it failed.
- */
-async function runAlone(name, call, { bytes = Infinity, ...run }) {
-  begin(run);
+/** One hook, run once: its answer, or how it failed. */
+async function runHook(code, { name, input, seeds }, capture, network) {
+  const hook = Object.hasOwn(HOOKS, name) ? code[name] : undefined;
+  if (typeof hook !== "function")
+    return reply({
+      error: { kind: "invalid", detail: `judge.js 没有导出 ${name}` },
+    });
+  const { tools, next } = createHookTools(input, seeds);
+  begin({ now: input.now, next, capture, network });
   let answer;
   try {
-    answer = await call();
+    answer = await hook(structuredClone(input), tools);
   } catch (error) {
     const said = finish();
     return reply({ error: { kind: "threw", detail: explain(error) }, ...said });
   }
   const said = finish();
   const invalid = (detail) =>
-    reply({ error: { kind: "invalid", detail }, ...said });
+    reply({
+      error: { kind: "invalid", detail: `${name} 的返回：${detail}` },
+      ...said,
+    });
   const deep = tooDeep(answer, name);
   if (deep) return reply({ error: deep, ...said });
+  let text;
   try {
-    if (
-      bytes < Infinity &&
-      encoder.encode(JSON.stringify(answer ?? null)).length > bytes
-    )
-      return invalid(`${name} 返回的值超过 ${bytes / 1024 / 1024} MB`);
-    return reply({ answer: answer ?? null, ...said });
+    text = JSON.stringify(answer ?? null);
   } catch {
-    return invalid(`${name} 返回的值转不成 JSON`);
+    return invalid("要能转成 JSON");
   }
-}
-
-/** setup(params, hongbao, tools) once at opening: no one is paid yet. */
-function runSetup(code, { params, hongbao, now, seed }, capture) {
-  if (typeof code.setup !== "function") return reply({ answer: null });
-  const { tools, next } = createSetupTools(
-    { hongbao: { ...hongbao, unclaimed: hongbao?.total }, settled: 0, now },
-    seed,
-  );
-  return runAlone(
-    "setup",
-    () => code.setup(structuredClone(params), structuredClone(hongbao), tools),
-    { now, next, capture },
-  );
-}
-
-/**
- * wake(input, tools) once, when it is due (docs/judge-wake-design.md §1),
- * its fetch() as judge()'s.
- */
-function runWake(code, { input, settled, seed }, capture, network) {
-  if (typeof code.wake !== "function")
-    return reply({
-      error: { kind: "invalid", detail: "judge.js 没有导出 wake 函数" },
-    });
-  const { hongbao, now } = input;
-  const { tools, next } = createSetupTools({ hongbao, settled, now }, seed);
-  return runAlone("wake", () => code.wake(structuredClone(input), tools), {
-    now,
-    next,
-    capture,
-    network,
-    bytes: LIMITS.wakeBytes,
+  if (text === undefined) return invalid("要能转成 JSON");
+  const bytes = encoder.encode(text).length;
+  if (bytes > HOOK_LIMITS.answerBytes)
+    return invalid(`超过 ${HOOK_LIMITS.answerBytes / 1024 / 1024} MB`);
+  // Written once: a whole answer may be a megabyte.
+  const rest = JSON.stringify({ bytes, ...said }).slice(1);
+  return new Response(`{"answer":${text},${rest}`, {
+    headers: { "content-type": "application/json" },
   });
 }
 
@@ -204,14 +184,11 @@ async function runOnParams(code, name, { params, hongbao, now }, capture) {
 export default {
   async fetch(request) {
     const {
-      submission,
-      seeds,
+      hook,
       capture,
       network,
       describe,
       check,
-      setup,
-      wake,
       explain: explaining,
     } = await request.json();
     let code;
@@ -221,39 +198,10 @@ export default {
     } catch (error) {
       return reply({ error: { kind: "load", detail: explain(error) } });
     }
-    if (typeof code.judge !== "function")
-      return reply({
-        error: { kind: "no-judge", detail: "judge.js 没有导出 judge 函数" },
-      });
     if (describe === true) return reply(exported(code));
     if (check) return runOnParams(code, "check", check, capture);
     if (explaining) return runOnParams(code, "explain", explaining, capture);
-    if (setup) return runSetup(code, setup, capture);
-    if (wake) return runWake(code, wake, capture, network ?? null);
-    const { tools, next } = createTools(submission, seeds);
-    begin({ now: submission.now, next, capture, network: network ?? null });
-    let verdict;
-    try {
-      verdict = await code.judge(structuredClone(submission), tools);
-    } catch (error) {
-      const { logs, ...asked } = finish();
-      return reply({
-        error: { kind: "threw", detail: explain(error) },
-        logs,
-        ...asked,
-      });
-    }
-    const { logs, ...asked } = finish();
-    const deep = tooDeep(verdict, "");
-    if (deep) return reply({ error: deep, logs, ...asked });
-    try {
-      return reply({ verdict, logs, ...asked });
-    } catch {
-      return reply({
-        error: { kind: "invalid", detail: "返回的值转不成 JSON" },
-        logs,
-        ...asked,
-      });
-    }
+    if (hook) return runHook(code, hook, capture, network ?? null);
+    return reply({ error: { kind: "invalid", detail: "没有说要执行什么" } });
   },
 };

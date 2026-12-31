@@ -54,3 +54,38 @@ export function createTools({ hongbao, claims, now }, seeds) {
     next,
   };
 }
+
+/**
+ * A hook's tools (docs/judge-hooks-design.md §2). `seeds.random` is the
+ * run's own; a submission's hook has `seeds.user` too, for userRandom, the
+ * same each time this person submits. money's even(n) and lucky(kind, n)
+ * share out what is unclaimed into the n written, less those settled
+ * (claims); there is no n to go by when none is.
+ */
+export function createHookTools({ hongbao, claims = [], now }, seeds) {
+  const { tools, next } = createSetupTools(
+    {
+      hongbao: { ...hongbao, unclaimed: hongbao.unclaimed ?? hongbao.total },
+      settled: claims.length,
+      now,
+    },
+    seeds.random,
+  );
+  const counted = (name, n) => {
+    if (n === undefined) throw new RangeError(`${name} 要写 n（按几份分）`);
+    return n;
+  };
+  const { even, lucky, format } = tools.money;
+  return {
+    tools: Object.freeze({
+      ...tools,
+      money: Object.freeze({
+        even: (n) => even(counted("even", n)),
+        lucky: (kind, n) => lucky(kind, counted("lucky", n)),
+        format,
+      }),
+      ...(seeds.user ? { userRandom: createRandom(seeds.user).api } : {}),
+    }),
+    next,
+  };
+}

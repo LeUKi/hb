@@ -2,10 +2,10 @@
 // judge.js, copied from kit/runtime into the API as JSON so the Worker can
 // hand them to Dynamic Workers (docs/programmable-hongbao-design.md §7).
 // `bun scripts/judge-runtime.ts` writes the copy; `--check` fails if stale.
-// This is the current protocol's; an opened 红包 keeps the runtime it
-// opened with, so an earlier protocol's copy is kept as it was, frozen, in
-// kit/runtime/frozen (v1.json: protocol v1; v2.json: protocol v2;
-// v3.json: protocol v3; v4.json: protocol v4).
+// This is what a judge.js written with hooks runs beside (docs/judge-hooks-
+// design.md §1). One with judge(), and every opened 红包 of an earlier
+// protocol, keeps the runtime it had, frozen, in kit/runtime/frozen
+// (v1.json to v5.json, by protocol).
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,6 +13,8 @@ export const SANDBOX_MODULES = [
   "main.mjs",
   "prelude.mjs",
   "tools.mjs",
+  "hooks.mjs",
+  "reading.mjs",
   "codes.mjs",
   "hash.mjs",
   "money.mjs",
@@ -20,7 +22,6 @@ export const SANDBOX_MODULES = [
   "random.mjs",
   "text.mjs",
   "time.mjs",
-  "verdict.mjs",
 ] as const;
 
 const root = join(import.meta.dirname, "..");
@@ -36,6 +37,8 @@ export const FROZEN_V2 = join(root, "kit/runtime/frozen/v2.json");
 export const FROZEN_V3 = join(root, "kit/runtime/frozen/v3.json");
 /** Protocol v4's (公开数据, setup), frozen as v5 came (2026-10-30). */
 export const FROZEN_V4 = join(root, "kit/runtime/frozen/v4.json");
+/** Protocol v5's (暂记和结算, 定时更新), frozen as the hooks came (2026-12-31). */
+export const FROZEN_V5 = join(root, "kit/runtime/frozen/v5.json");
 
 export function runtimeCopy() {
   const modules: Record<string, string> = {};

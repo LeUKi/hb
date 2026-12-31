@@ -58,6 +58,7 @@ import {
   FROZEN_V2,
   FROZEN_V3,
   FROZEN_V4,
+  FROZEN_V5,
   RUNTIME_COPY,
   runtimeCopy,
 } from "../judge-runtime";
@@ -1564,8 +1565,9 @@ describe("the API's copy of the sandbox runtime", () => {
   // frozen as v3 (docs/judge-square-design.md §5) came, and v3, live since
   // 2026-10-29, frozen as v4 (docs/judge-page-design.md §2) came, and v4,
   // live since 2026-10-29, frozen as v5 (docs/multi-prize-design.md) came.
-  // v5 is kit/runtime as it is now; v1–v4 stay beside it as they were,
-  // never edited.
+  // v5, live since 2026-10-30, is what every judge() runs beside since the
+  // hooks (docs/judge-hooks-design.md §1), which kit/runtime as it is now is
+  // for. None of them is ever edited.
   it("keeps protocol v1 as opened, unchanged", () => {
     expect(
       createHash("sha256").update(readFileSync(FROZEN_V1)).digest("hex"),
@@ -1575,6 +1577,11 @@ describe("the API's copy of the sandbox runtime", () => {
     expect(
       createHash("sha256").update(readFileSync(FROZEN_V2)).digest("hex"),
     ).toBe("954cf46722c9789aee36a297d9cc393e29a502e1183c0633eb04cbf70bd8cd0f");
+  });
+  it("keeps protocol v5 as opened, unchanged", () => {
+    expect(
+      createHash("sha256").update(readFileSync(FROZEN_V5)).digest("hex"),
+    ).toBe("397ed458d42e4f430497a91a258e23950761a31b341f07c5aba8a9f2e46a2fcc");
   });
   it("keeps protocol v4 as opened, unchanged", () => {
     expect(

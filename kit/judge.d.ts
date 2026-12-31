@@ -486,6 +486,11 @@ export interface Meta {
    * 必须是写死的网址，不能联网（network），也不能提前结束红包（有别人玩过以后）。
    */
   sealed?: true;
+  /**
+   * 只有 hook 写法能写，写 true：只能在附带网页里玩（要同时写 page）。点「开」直接打开
+   * 网页，红包页上没有输入框；参加由网页调 hb.join()。只是界面，会写脚本的人照样能直接提交。
+   */
+  pageOnly?: true;
 }
 
 /**
@@ -674,6 +679,254 @@ export type Wake = (
   tools: SetupTools,
 ) => WakeAnswer | Promise<WakeAnswer>;
 
+/* ---- 新写法：hook ---- */
+
+/**
+ * 新写法：judge.js 导出下面这些 hook，不再导出 judge、wake、setup。写了哪个，红包站
+ * 才会在那时执行它；开放时定下，之后不能改。每个都是 `(input, tools)`，返回同一种
+ * 格式（HookAnswer）。一份代码只能用一种写法。
+ */
+export type HookName =
+  | "onUserJoin"
+  | "onUserSubmit"
+  | "onUserTimer"
+  | "onHongbaoOpen"
+  | "onHongbaoTimer"
+  | "onHongbaoRaise"
+  | "onHongbaoEnd"
+  | "onBackendUserEvent"
+  | "onBackendEvent";
+
+/** 一个玩家：`player` 和 `players` 里的每一项都是这个样子。 */
+export interface HookPlayer {
+  /** LINUX DO 数字 ID：认人用它，用户名和昵称都能改 */
+  id: number;
+  username: string;
+  /** 昵称，没设时是用户名，最多 30 个字（更长的截断，末尾是 …） */
+  name: string;
+  /** 头像地址，没有时 null。只用来显示 */
+  avatar: string | null;
+  /** 信任等级（上次登录时取的），没有时 null */
+  level: 0 | 1 | 2 | 3 | 4 | null;
+  /** 在这个红包里提交过几次，不算这一次；写了 onUserJoin 的，参加算第 1 次 */
+  attempts: number;
+  /** 待结算（分） */
+  pending: number;
+  /** 代码上次给这个人存的，最开始是 null */
+  state: Json;
+}
+
+/** hook 收到的红包。金额都是整数分；三方积分红包是多少个最小单位。 */
+export interface HookHongbao {
+  title: string;
+  /** 总奖池，含加注的 */
+  total: number;
+  /** 总奖池里有多少是加注来的；只用来显示、记账 */
+  raised: number;
+  /**
+   * 奖池里还没被占的：总奖池减去已经结算的，再减去大家的待结算。加钱加不过它；
+   * 变成 0 时红包马上结束，所有人一起结算
+   */
+  unclaimed: number;
+  openedAt: number;
+  endsAt: number;
+  /** "LDC"、"🐟"，或三方积分的单位 */
+  unit: string;
+  /** 最小单位，比如 "0.01" */
+  step: string;
+  /** 三方积分红包：名称、单位和发行方的域名；别的红包是 null */
+  points: { name: string; unit: string; host: string } | null;
+}
+
+/** check()、explain() 拿到的红包，hook 写法的。 */
+export type HookOpening = Pick<
+  HookHongbao,
+  "title" | "total" | "openedAt" | "endsAt" | "unit" | "step" | "points"
+>;
+
+/** 每个 hook 都收到的。 */
+export interface HookInput {
+  /** 执行的时间（服务器时钟）；Date.now()、new Date() 都是它 */
+  now: number;
+  /** 发红包的人在参数表单里填的 */
+  params: Params;
+  hongbao: HookHongbao;
+  /** 代码上次存的，整个红包共用一份，最开始是 null */
+  state: Json;
+  /** 已经结算、领到钱的，按结算的先后 */
+  claims: Submission["claims"];
+}
+
+/** onUserJoin、onUserSubmit、onBackendUserEvent 收到的。 */
+export interface SubmitInput extends HookInput {
+  /** 提交的玩家。attempts 是 0，就是第一次来 */
+  player: HookPlayer;
+  /** 提交的原话：已去掉首尾空白，1–200 个字；onUserJoin 里是 "" */
+  input: string;
+  /** 链接参数：提交时红包页的链接后面带的 ?p= 的值，没有时 null。谁都能改链接 */
+  param: string | null;
+  /**
+   * 从哪里来的："viewer" 玩家的浏览器（自己输入，或者网页代为提交，红包站分不开），
+   * "token" 个人令牌，"backend" 后端推送
+   */
+  source: "viewer" | "token" | "backend";
+}
+
+/** onUserTimer、onHongbaoTimer 这些没有提交的人的 hook 收到的。 */
+export interface PlayersInput extends HookInput {
+  /** 参加过、还没结算的玩家，按参加的先后 */
+  players: HookPlayer[];
+}
+
+/** onUserTimer 收到的：这时到期的，一次最多 500 人，多的接着再执行。 */
+export interface UserTimerInput extends PlayersInput {
+  timers: {
+    player: HookPlayer;
+    /** 这个人到期的定时：名字和定的时间 */
+    due: { key: string; at: number }[];
+  }[];
+}
+
+/** onHongbaoRaise 收到的：这一分钟里的加注，已经算在 hongbao.total 里。 */
+export interface RaiseInput extends PlayersInput {
+  raises: { id: number; username: string; amount: number; at: number }[];
+}
+
+/** 后端推送的事件。红包站只查是谁发的，内容要代码自己核对。 */
+export interface BackendEvent {
+  /** 后端给的编号，同一个编号只执行一次 */
+  id: string;
+  type: string;
+  /** 红包站收下的时间 */
+  at: number;
+  data: Json;
+}
+
+export interface BackendEventInput extends PlayersInput {
+  event: BackendEvent;
+}
+
+/** onHongbaoEnd 收到的：红包已经结束，还没结算。 */
+export interface EndInput extends PlayersInput {
+  /** "deadline" 到了截止时间；"sender" 红包作者提前结束 */
+  reason: "deadline" | "sender";
+  /** 结束以前收下了、没来得及执行的后端事件 */
+  events: BackendEvent[];
+  /** 还能不能返回 retryAfter：从第一次执行算起 3 分钟以内是 true */
+  canRetry: boolean;
+}
+
+/** 给一个玩家的：每人最多一项，提交的人自己也写在这里。 */
+export interface PlayerAnswer {
+  /** 玩家的 id */
+  id: number;
+  /** 加多少待结算，整数（分），可以是负数 */
+  add?: number;
+  /** true：现在给这个人结算，之后不能再提交；onHongbaoEnd 里不用写 */
+  settle?: boolean;
+  /** 这个人自己的数据，整个换掉；最大 4 KB */
+  state?: Json;
+  /** 只给这个人看的，整个换掉；null 是清空 */
+  view?: View | null;
+  /** 这个人分享红包时链接后面带的 ?p=，null 是清空 */
+  param?: string | null;
+  /** 给这个人的一句话，纯文字；提交时最多 100 个字，别的 hook 最多 200 个字 */
+  message?: string;
+  /** true：message 同时发微通知，用掉预留的 1 条；没有预留的不发 */
+  notify?: boolean;
+  /** true：以后不再通知这个人，预留的、没用上的会恢复可用 */
+  last?: boolean;
+  /**
+   * 玩家定时：名字 → 什么时候执行 onUserTimer（毫秒，往后取到整分钟，至少 1 分钟
+   * 以后）。没写的不动，null 是取消；每人最多 5 个在等
+   */
+  timers?: Record<string, number | null>;
+  /**
+   * 这个人以后能收到哪些提醒：只发私信，不执行代码，要玩家自己在网页上打开才发。
+   * 写了就整个换掉；只留时间最近的 20 条
+   */
+  reminders?: {
+    key: string;
+    at: number;
+    /** 最多 20 个字，玩家逐条开关时看到的 */
+    title: string;
+    /** 最多 200 个字，私信里发的 */
+    message: string;
+  }[];
+  /** 一条动态，最多 100 个字，网站在前面写上这个人的名字；提交时只有本人能写 */
+  announce?: string;
+}
+
+/** 每个 hook 的返回，都可以不写；没有要改的返回 {}。 */
+export interface HookAnswer {
+  /** 提交时本人和另外 10 个人，别的 hook 最多 500 人，onHongbaoEnd 最多 5000 人 */
+  players?: PlayerAnswer[];
+  /** 整个红包共用的数据，整个换掉；最大 64 KB */
+  state?: Json;
+  /** 公开数据，所有人都看得到，整个换掉；null 是清空 */
+  view?: View | null;
+  /** 红包定时：什么时候执行 onHongbaoTimer，规则同 timers；没写不动，null 是取消 */
+  timer?: number | null;
+  /** 以后新参加的人要预留几条微通知，0–20；不写不变 */
+  notices?: number;
+  /** 结束后公开的表格或列表，现在就公开前几行，比如 { rounds: 1 } */
+  reveal?: Record<string, number>;
+  /** true：执行完就结束红包，还没结算的人一起结算 */
+  end?: boolean;
+}
+
+/** onUserJoin 还能这样返回：不让参加，message 是原因，不算出错。 */
+export type JoinAnswer = HookAnswer | { refuse: string };
+/** onHongbaoEnd 还能这样返回：过 5–60 秒再执行一次，这次什么都不写入。 */
+export type EndAnswer =
+  | Omit<HookAnswer, "timer" | "notices" | "end">
+  | { retryAfter: number };
+
+/** hook 的工具：同 Tools，even() 和 lucky() 要写按几份分。 */
+export type HookTools = Omit<Tools, "userRandom" | "money"> & {
+  money: {
+    even(n: number): number;
+    lucky(kind: "double" | "bounded", n: number): number;
+    format(amount: number): string;
+  };
+};
+/** 有提交的人时多一个 userRandom：同一个人每次都一样。 */
+export type SubmitTools = HookTools & { userRandom: Random };
+
+type Hook<Input, Answer, With> = (
+  input: Input,
+  tools: With,
+) => Answer | Promise<Answer>;
+/** 参加：点「开」或者网页调 hb.join()，每人一次。 */
+export type OnUserJoin = Hook<SubmitInput, JoinAnswer, SubmitTools>;
+export type OnUserSubmit = Hook<SubmitInput, HookAnswer, SubmitTools>;
+/** 后端替参加过的玩家提交；和玩家提交用同一份规则：export const onBackendUserEvent = onUserSubmit */
+export type OnBackendUserEvent = OnUserSubmit;
+export type OnUserTimer = Hook<UserTimerInput, HookAnswer, HookTools>;
+export type OnHongbaoOpen = Hook<
+  HookInput,
+  Omit<HookAnswer, "players" | "end">,
+  HookTools
+>;
+export type OnHongbaoTimer = Hook<PlayersInput, HookAnswer, HookTools>;
+export type OnHongbaoRaise = Hook<RaiseInput, HookAnswer, HookTools>;
+export type OnBackendEvent = Hook<BackendEventInput, HookAnswer, HookTools>;
+export type OnHongbaoEnd = Hook<EndInput, EndAnswer, HookTools>;
+
+/**
+ * 写了 onBackendUserEvent 或 onBackendEvent 就要写：认哪个后端，只写到域名，比如
+ * "https://game.example.com"；后端由发红包的人自己部署的，写 { param: "server" }。
+ */
+export type Backend = string | ParamRef;
+
+/** hook 写法的 network：每项能多写 only，只让列出的 hook 请求这个地址。 */
+export type HookNetwork = readonly (
+  | string
+  | ((ParamRef | { url: string; token?: true }) & {
+      only?: readonly HookName[];
+    })
+)[];
+
 /**
  * 联网：judge.js 导出 network，列出能请求的地址前缀，最多 3 个；不导出就不联网。
  * 写法：https:// 开头的完整域名加路径前缀，比如 "https://api.example.com/hongbao/"；
@@ -728,7 +981,8 @@ export interface TestFile {
   $schema?: string;
   /** 每条测试默认用的参数（测试自己写了 params 就用自己的） */
   params?: Params;
-  tests: TestCase[];
+  /** judge.js 用 hook 写的，是 HookTestCase */
+  tests: TestCase[] | HookTestCase[];
 }
 
 /** 一条测试：一次提交，或者几个人依次提交（steps）。 */
@@ -1007,6 +1261,109 @@ export type TestExpect = {
     /** 这次判定以后红包结束了没有（end 结束的，或者奖池被占满了） */
     end?: boolean;
   };
+
+/** hook 写法的一条测试：从写下的样子开始，一步执行一个 hook。只有一步的，可以直接写在测试上。 */
+export type HookTestCase = HookTestStart &
+  ({ steps: HookTestStep[] } | (Omit<HookTestStep, "at"> & { steps?: never }));
+
+interface HookTestStart {
+  /** 测试的名字，最多 100 个字，不能重名 */
+  name: string;
+  /** 第一步的时间，默认 2026-10-24 12:00（北京时间） */
+  now?: TestTime;
+  hongbao?: TestBase["hongbao"];
+  claims?: TestBase["claims"];
+  /** 已经参加、还没结算的人，按名字 */
+  players?: {
+    [name: string]: {
+      pending?: number;
+      state?: Json;
+      view?: View | null;
+      param?: string | null;
+      level?: HookPlayer["level"];
+      /** 提交过几次，默认 1 */
+      attempts?: number;
+      /** 在等的玩家定时：名字和时间（整分钟） */
+      timers?: { [key: string]: TestTime };
+    };
+  };
+  state?: Json;
+  seed?: string;
+  params?: Params;
+  /** true：从刚开放开始，先执行 onHongbaoOpen */
+  open?: true;
+  /** 开放时执行完的样子，要和 open: true 一起写 */
+  expectOpen?: HookTestExpect;
+  /** 在等的红包定时（整分钟） */
+  timer?: TestTime;
+  /** 已经公开到第几行 */
+  reveal?: Record<string, number>;
+}
+
+/** 测试的一步：执行一个 hook。只写 input、不写 hook 的，是 onUserSubmit。 */
+export interface HookTestStep {
+  hook?: Exclude<HookName, "onHongbaoOpen">;
+  /** 谁提交的：同一个名字是同一个人 */
+  who?: string;
+  level?: HookPlayer["level"];
+  param?: string;
+  input?: string;
+  /** 默认 "viewer"；后端推送的写 hook: "onBackendUserEvent" */
+  source?: "viewer" | "token";
+  /** 默认上一步往后 1 分钟；定时的是它到期的时间，结束的是截止时间 */
+  at?: TestTime;
+  /** 没写 onHongbaoRaise 时：这一步以前有人加注了多少 */
+  raise?: number;
+  /** onHongbaoRaise 的：这一分钟里的加注 */
+  raises?: { who: string; amount: number }[];
+  /** onHongbaoEnd 的：怎么结束的，默认 "deadline" */
+  reason?: "deadline" | "sender";
+  /** onHongbaoEnd 的：没来得及执行的后端事件 */
+  events?: { id?: string; type: string; data?: Json }[];
+  /** onBackendEvent 的 */
+  event?: { id?: string; type: string; data?: Json };
+  /** 这一步的请求拿到的返回，最多 3 个 */
+  fetch?: FetchAnswer[];
+  expect: HookTestExpect;
+}
+
+/** 一个玩家执行以后的样子，写了才比。 */
+export interface HookTestPerson extends TestPart {
+  /** 代码写的 add */
+  add?: number;
+  /** 这次给这个人的话，没有写 "" */
+  message?: string;
+  messageIncludes?: string;
+  notify?: boolean;
+  last?: boolean;
+  announce?: string;
+  /** 只比写了的；没有在等的写 null */
+  timers?: { [key: string]: TestTime | null };
+  /** 能收到的提醒的 key，按时间先后 */
+  reminders?: string[];
+}
+
+/** 一步的期望，写了才比。 */
+export interface HookTestExpect {
+  /** 提交的人 */
+  player?: HookTestPerson;
+  /** 别的人，按名字 */
+  people?: { [name: string]: HookTestPerson };
+  state?: Json;
+  stateIncludes?: { [key: string]: Json };
+  view?: View | null;
+  viewIncludes?: { summary?: string; data?: Json };
+  /** 红包定时；没有在等的写 null */
+  timer?: TestTime | null;
+  notices?: number;
+  reveal?: Record<string, number>;
+  /** 这一步以后红包结束了没有 */
+  end?: boolean;
+  /** onUserJoin 不让参加的原因，单独写 */
+  refuse?: string;
+  /** onHongbaoEnd 要过几秒再执行，单独写 */
+  retryAfter?: number;
+}
 
 /** 记录里的一个请求和拿到的返回；返回按 UTF-8 文本记。 */
 export interface RecordedFetch {

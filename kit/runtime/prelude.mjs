@@ -1,8 +1,11 @@
 // The first module the sandbox evaluates, before the sender's code: it fixes
 // what that code can lean on (协议第 4.3、4.4、9 节). Time, Math.random()
-// and fetch() only exist while judge() runs: at the top of the file they
-// would differ from call to call.
+// and fetch() only exist while a hook runs: at the top of the file they
+// would differ from call to call. A judge.js with judge() runs beside the
+// prelude it always had (frozen/v5.json).
 import {
+  HOOK_NETWORK,
+  HOOK_REASONS,
   NETWORK_LIMITS,
   NETWORK_REASONS,
   networkError,
@@ -15,13 +18,13 @@ let random = null;
 let sink = null;
 
 function notYet(what) {
-  throw new Error(`${what} 只能在 judge 里用`);
+  throw new Error(`${what} 只能在 hook 里用`);
 }
 
 class JudgeDate extends RealDate {
   constructor(...args) {
     if (args.length === 0 && pinned === null)
-      throw new Error("new Date() 只能在 judge 里用");
+      throw new Error("new Date() 只能在 hook 里用");
     if (args.length > 0) super(...args);
     else super(pinned);
   }
@@ -74,14 +77,14 @@ for (const name of [
   };
 
 // fetch() (协议第 9 节): only to the addresses in `network`, a few times a
-// judgment. On the site it goes out through the gateway, which holds the
+// run. On the site it goes out through the gateway, which holds the
 // same rules again where the code cannot reach; in tests it is answered
 // from what the test wrote, never the network. Failing, it throws as
 // fetch does, a TypeError saying why.
 const realFetch = globalThis.fetch.bind(globalThis);
-/** During judge(): null, or `{ list, mode, answers, used, requests }`. */
+/** During a run: null, or `{ list, mode, answers, used, requests }`. */
 let net = null;
-let judging = false;
+let running = false;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
@@ -102,15 +105,15 @@ function answered(answer) {
   if (answer.error === "unreachable")
     throw networkError(NETWORK_REASONS.unreachable);
   if (answer.error === "too-big")
-    throw networkError(NETWORK_REASONS.responseTooBig);
+    throw networkError(HOOK_REASONS.responseTooBig);
   const json = Object.hasOwn(answer, "json");
   const body = json
     ? JSON.stringify(answer.json)
     : typeof answer.text === "string"
       ? answer.text
       : "";
-  if (encoder.encode(body).length > NETWORK_LIMITS.responseBytes)
-    throw networkError(NETWORK_REASONS.responseTooBig);
+  if (encoder.encode(body).length > HOOK_NETWORK.responseBytes)
+    throw networkError(HOOK_REASONS.responseTooBig);
   const headers = new Headers(answer.headers ?? {});
   if (json && !headers.has("content-type"))
     headers.set("content-type", "application/json");
@@ -120,10 +123,12 @@ function answered(answer) {
   return new Response(empty ? null : body, { status, headers });
 }
 
-async function judgeFetch(input, init) {
-  if (!judging) throw networkError(NETWORK_REASONS.ended);
+async function hookFetch(input, init) {
+  if (!running) throw networkError(HOOK_REASONS.ended);
   if (net === null || net.list === null)
-    throw networkError(NETWORK_REASONS.none);
+    throw networkError(
+      net?.elsewhere ? HOOK_REASONS.notHere : NETWORK_REASONS.none,
+    );
   const request = new Request(input, init);
   const method = request.method.toUpperCase();
   const address = request.url;
@@ -183,17 +188,17 @@ for (
   if (Object.hasOwn(scope, "fetch"))
     try {
       Object.defineProperty(scope, "fetch", {
-        value: judgeFetch,
+        value: hookFetch,
         writable: false,
         configurable: false,
       });
     } catch {}
 
 /**
- * Before judge(): the time, Math.random()'s stream, whether to keep console
- * output, and the network: null, or the list judge.js exports (null when it
- * exports none) with the mode — `mock` answering from `answers` (a
- * test's), `live` going out.
+ * Before a run: the time, Math.random()'s stream, whether to keep console
+ * output, and the network: null, or the list this hook may ask (null when
+ * none, `elsewhere` when another hook may) with the mode — `mock` answering
+ * from `answers` (a test's), `live` going out.
  */
 export function begin({ now, next, capture, network = null }) {
   pinned = now;
@@ -204,16 +209,17 @@ export function begin({ now, next, capture, network = null }) {
       ? null
       : {
           list: network.list,
+          elsewhere: network.elsewhere === true,
           mode: network.mode,
           answers: network.answers ?? [],
           used: new Set(),
           requests: [],
         };
-  judging = true;
+  running = true;
 }
 
 /**
- * After judge(): the console output kept, if any, and with a test's
+ * After a run: the console output kept, if any, and with a test's
  * answers what was asked (`requests`, those with no answer marked
  * `unanswered`) and which answers went unused.
  */
@@ -224,7 +230,7 @@ export function finish() {
   random = null;
   sink = null;
   net = null;
-  judging = false;
+  running = false;
   return {
     logs: logs ?? undefined,
     ...(asked

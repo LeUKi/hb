@@ -3,8 +3,12 @@
 // local sandbox. `npm test -- 名字` runs only the tests whose names have it.
 import {
   checkSource,
+  hookStepName,
+  namesHooks,
   namesWakeAt,
+  readHookTests,
   readTests,
+  runHookTest,
   runTest,
   stepName,
 } from "../../runtime/index.mjs";
@@ -12,9 +16,11 @@ import { readProjectFile } from "./files.mjs";
 import { openSandbox } from "./sandbox.mjs";
 import {
   failureText,
+  hookSlowMs,
   isSlow,
   isSlowWake,
   printLogs,
+  SLOW_HOOK_NOTE,
   SLOW_NOTE,
   SLOW_WAKE_NOTE,
   say,
@@ -23,7 +29,12 @@ import {
   unloadable,
 } from "./words.mjs";
 
-const slowStep = (step) => (step.wake ? isSlowWake : isSlow)(step.ms);
+const slowStep = (step) =>
+  step.hook
+    ? step.ms > hookSlowMs(step.hook)
+    : (step.wake ? isSlowWake : isSlow)(step.ms);
+const slowNote = (step) =>
+  step.hook ? SLOW_HOOK_NOTE : step.wake ? SLOW_WAKE_NOTE : SLOW_NOTE;
 
 /** Steps that took too long, as "第 2、3 步". */
 function slowSteps(steps) {
@@ -47,9 +58,7 @@ function timing(result) {
     text: [`${result.steps.length} 步`, `${result.ms} 毫秒`, slow]
       .filter(Boolean)
       .join("，"),
-    notes: result.steps
-      .filter(slowStep)
-      .map((step) => (step.wake ? SLOW_WAKE_NOTE : SLOW_NOTE)),
+    notes: result.steps.filter(slowStep).map(slowNote),
   };
 }
 
@@ -57,7 +66,7 @@ function printOutput(print, result) {
   if (!result.steps) return printLogs(print, result.logs);
   for (const [index, step] of result.steps.entries()) {
     if (!step.logs?.length) continue;
-    print(`  ${stepName(index, step)}`);
+    print(`  ${(step.hook ? hookStepName : stepName)(index, step)}`);
     printLogs(print, step.logs, "    ");
   }
 }
@@ -71,11 +80,34 @@ export async function testCommand({ dir, args = [], print = console.log }) {
     print("先改好上面的问题，测试没跑");
     return { exitCode: 1 };
   }
-  const read = readTests(await readProjectFile(dir, "tests.json"));
-  if ("problem" in read) {
-    print(`✗ ${read.problem}`);
+  const text = await readProjectFile(dir, "tests.json");
+  const unread = (problem) => {
+    print(`✗ ${problem}`);
     print("先改好 tests.json，测试没跑");
     return { exitCode: 1 };
+  };
+  // One with hooks is read once it is known which it has.
+  const old = namesHooks(code) ? null : readTests(text);
+  if (old && "problem" in old) return unread(old.problem);
+  const sandbox = await openSandbox(code);
+  const { declarations } = sandbox;
+  const [wrong, what] =
+    "problems" in sandbox.network
+      ? [sandbox.network.problems, " judge.js 的 network"]
+      : [declarations.problems, "上面的问题"];
+  if (wrong.length > 0) {
+    for (const problem of wrong) print(`✗ ${problem}`);
+    print(`先改好${what}，测试没跑`);
+    await sandbox.close();
+    return { exitCode: 1 };
+  }
+  const hooked = sandbox.style === "hooks";
+  const read = hooked
+    ? readHookTests(text, declarations.hooks.names)
+    : (old ?? readTests(text));
+  if ("problem" in read) {
+    await sandbox.close();
+    return unread(read.problem);
   }
   const filter = args
     .filter((arg) => !arg.startsWith("--"))
@@ -86,20 +118,6 @@ export async function testCommand({ dir, args = [], print = console.log }) {
     : read.tests;
   if (tests.length === 0) {
     print(`没有名字里含“${filter}”的测试`);
-    return { exitCode: 1 };
-  }
-
-  const sandbox = await openSandbox(code);
-  if ("problems" in sandbox.network) {
-    for (const problem of sandbox.network.problems) print(`✗ ${problem}`);
-    print("先改好 judge.js 的 network，测试没跑");
-    await sandbox.close();
-    return { exitCode: 1 };
-  }
-  const { declarations } = sandbox;
-  if (declarations.problems.length > 0) {
-    for (const problem of declarations.problems) print(`✗ ${problem}`);
-    print("先改好上面的问题，测试没跑");
     await sandbox.close();
     return { exitCode: 1 };
   }
@@ -109,16 +127,24 @@ export async function testCommand({ dir, args = [], print = console.log }) {
     points: declarations.meta?.points === true,
     raise: declarations.meta?.raise === true,
     ...(declarations.check ? { check: sandbox.check } : {}),
-    ...(declarations.setup ? { setup: sandbox.setup } : {}),
-    ...(declarations.wake ? { wake: sandbox.wake } : {}),
-    namesWakeAt: namesWakeAt(code),
+    ...(hooked
+      ? { hooks: declarations.hooks.names }
+      : {
+          ...(declarations.setup ? { setup: sandbox.setup } : {}),
+          ...(declarations.wake ? { wake: sandbox.wake } : {}),
+          namesWakeAt: namesWakeAt(code),
+        }),
   };
+  const runOne = (test) =>
+    hooked
+      ? runHookTest(test, sandbox.hook, options)
+      : runTest(test, sandbox.run, options);
   let passed = 0;
   const notes = new Set();
   let loaded = true;
   try {
     for (const [index, test] of tests.entries()) {
-      const result = await runTest(test, sandbox.run, options);
+      const result = await runOne(test);
       if (result.failure && unloadable(result.failure.kind)) {
         const { kind, detail } = result.failure;
         say(print, `✗ ${test.name}：${failureText(kind, detail)}`);

@@ -32,7 +32,7 @@ import {
 } from "./verdict.mjs";
 
 /** A link parameter as a test writes it: null when none (or null) is fine. */
-const linkProblem = (value, where) =>
+export const linkProblem = (value, where) =>
   value === undefined ||
   value === null ||
   (typeof value === "string" && LINK.test(value))
@@ -57,15 +57,15 @@ export const TEST_DEFAULTS = Object.freeze({
   now: TEST_NOW,
 });
 
-const MINUTE = 60_000;
-const HOUR = 3_600_000;
-const DAY = 86_400_000;
+export const MINUTE = 60_000;
+export const HOUR = 3_600_000;
+export const DAY = 86_400_000;
 /** The people in steps, numbered as they first appear. */
-const FIRST_PERSON = 10001;
+export const FIRST_PERSON = 10001;
 /** The claims a number stands for. */
 const FIRST_PLACEHOLDER = 20001;
 
-const HEX64 = /^[0-9a-f]{64}$/;
+export const HEX64 = /^[0-9a-f]{64}$/;
 const NOTES = ["cap", "floor", "last"];
 const NOTE_WORDS = {
   cap: "按上限发",
@@ -73,13 +73,14 @@ const NOTE_WORDS = {
   last: "最后一份，发完剩下的",
 };
 const encoder = new TextEncoder();
-const isObject = (value) =>
+export const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
-const isWhole = (value) => Number.isSafeInteger(value);
-const characters = (text) => [...text].length;
-const isName = (value) =>
+export const isWhole = (value) => Number.isSafeInteger(value);
+export const characters = (text) => [...text].length;
+export const isName = (value) =>
   typeof value === "string" && value.trim() !== "" && characters(value) <= 60;
-const isLevel = (value) => value === null || [0, 1, 2, 3, 4].includes(value);
+export const isLevel = (value) =>
+  value === null || [0, 1, 2, 3, 4].includes(value);
 // A written time names its zone: without one Date.parse reads the machine's
 // own, and npm test (the author's zone) and 部署 (UTC) would disagree.
 const ISO_WITH_ZONE =
@@ -93,14 +94,14 @@ const isTime = (value) =>
       ISO_WITH_ZONE.test(value) &&
       Number.isFinite(Date.parse(value));
 /** Whether this engine can write it as JSON: nested too deep, it cannot. */
-const writable = (value) => {
+export const writable = (value) => {
   try {
     return JSON.stringify(value) !== undefined;
   } catch {
     return false;
   }
 };
-const toMs = (value) =>
+export const toMs = (value) =>
   value === undefined
     ? undefined
     : typeof value === "number"
@@ -165,21 +166,21 @@ function testUnderParam(raw) {
     : test;
 }
 
-function only(value, keys, where) {
+export function only(value, keys, where) {
   const both = keys.includes("param") ? bothNames(value, where) : null;
   if (both) return both;
   const extra = Object.keys(value).filter((key) => !keys.includes(key));
   return extra.length > 0 ? `${where}没有 ${extra.join("、")} 这一项` : null;
 }
 
-function timeProblem(value, label) {
+export function timeProblem(value, label) {
   return value !== undefined && !isTime(value)
     ? `${label} ${TIME_WORDS}`
     : null;
 }
 
 /** An input as the site takes it: one line, 1–200 characters once trimmed. */
-function inputProblem(input, label = "input") {
+export function inputProblem(input, label = "input") {
   if (typeof input !== "string") return `${label} 要是字符串`;
   const text = input.trim();
   if (/[\r\n]/.test(text)) return `${label} 只能是一行`;
@@ -215,7 +216,7 @@ function userProblem(user) {
   return null;
 }
 
-function hongbaoProblem(hongbao, protocol) {
+export function hongbaoProblem(hongbao, protocol) {
   if (hongbao === undefined) return null;
   if (!isObject(hongbao)) return "hongbao 要是一个对象";
   // The table in §5: what follows from claims is never written.
@@ -272,7 +273,7 @@ function hongbaoProblem(hongbao, protocol) {
   );
 }
 
-function claimsProblem(claims) {
+export function claimsProblem(claims) {
   if (claims === undefined) return null;
   if (typeof claims === "number")
     return isWhole(claims) && claims >= 0
@@ -404,7 +405,7 @@ export function fetchProblem(list) {
 }
 
 /** What a person comes to (protocol 5): expect's own, or one of its people. */
-function partProblem(part, where) {
+export function partProblem(part, where) {
   if (
     part.pending !== undefined &&
     (!isWhole(part.pending) || part.pending < 0)
@@ -884,12 +885,13 @@ const multiStep = (test) => Array.isArray(test.steps);
 export const stepName = (index, step) =>
   `第 ${index + 1} 步（${step.wake ? "定时更新" : step.who}）`;
 
-const WINDOW =
+export const WINDOW =
   "在开放和截止之间（不早于 hongbao.openedAt，早于 hongbao.endsAt）";
-const within = (hongbao, at) => at >= hongbao.openedAt && at < hongbao.endsAt;
+export const within = (hongbao, at) =>
+  at >= hongbao.openedAt && at < hongbao.endsAt;
 
 /** Why a step cannot be `at` then, after one at `previous` (none yet: undefined). */
-const stepTimeProblem = (hongbao, at, previous) =>
+export const stepTimeProblem = (hongbao, at, previous) =>
   previous !== undefined && at < previous
     ? "时间早于上一步，要按先后写"
     : !within(hongbao, at)
@@ -900,7 +902,7 @@ const stepTimeProblem = (hongbao, at, previous) =>
  * A number of claims: placeholders, each the even share, up to `until`.
  * Protocol 5's are each about 1 LDC, leaving something in the pool.
  */
-function placeholders(count, hongbao, until, ledger) {
+export function placeholders(count, hongbao, until, ledger) {
   const each = ledger
     ? Math.min(
         Math.floor(hongbao.total / hongbao.count),
@@ -920,14 +922,21 @@ function placeholders(count, hongbao, until, ledger) {
   }));
 }
 
-const samePerson = (a, b) => a.id === b.id || a.username === b.username;
+export const samePerson = (a, b) => a.id === b.id || a.username === b.username;
 
 /**
  * The claims before the first submission, as the site could have them.
  * Protocol 5 (`ledger`) has no shares: only the pool, which they leave
  * something of, with the players' pending (`held`).
  */
-function claimsInconsistency(claims, hongbao, until, multi, ledger, held) {
+export function claimsInconsistency(
+  claims,
+  hongbao,
+  until,
+  multi,
+  ledger,
+  held,
+) {
   for (const [index, claim] of claims.entries()) {
     const where = `已领的第 ${index + 1} 份`;
     if (!ledger && claim.amount < hongbao.minEach)
@@ -1167,7 +1176,7 @@ function planOf(test, protocol) {
  * nested a few thousand deep is still small enough to be allowed, and a
  * tests.json can nest deeper than the stack goes.
  */
-function canonicalJson(value) {
+export function canonicalJson(value) {
   let text = "";
   // Last first: [true, text] is written as it is, [false, value] is a value.
   const todo = [[false, value ?? null]];
@@ -1234,7 +1243,7 @@ const noteText = (note) =>
   note === null ? "null（没拉进范围）" : `"${note}"（${NOTE_WORDS[note]}）`;
 
 /** Where `actual` differs from an Includes object, in words, or none. */
-function includesDifference(name, label, expected, actual) {
+export function includesDifference(name, label, expected, actual) {
   const paths = unmatched(expected, actual);
   if (paths.includes("")) return [`${name} 和 ${label} 不一样`];
   if (paths.length > 0)
@@ -1242,7 +1251,7 @@ function includesDifference(name, label, expected, actual) {
   return [];
 }
 
-const settledText = (settled) =>
+export const settledText = (settled) =>
   settled === null || settled === undefined ? "还没结算" : `结算了 ${settled}`;
 
 /**
@@ -1250,9 +1259,9 @@ const settledText = (settled) =>
  * 5): `part` their pending, settled, state and view after, `what` how they
  * are named ("待结算", "小明的待结算").
  */
-const paramText = (param) => (param === null ? "null" : `“${param}”`);
+export const paramText = (param) => (param === null ? "null" : `“${param}”`);
 
-function partDifferences(expect, part, who) {
+export function partDifferences(expect, part, who) {
   const found = [];
   if (expect.pending !== undefined && expect.pending !== part.pending)
     found.push(`${who}待结算应该是 ${expect.pending}，实际是 ${part.pending}`);
@@ -1373,7 +1382,7 @@ function peopleDifferences(expected = {}, people) {
   return found;
 }
 
-const wakeTimeText = (at) => (at === null ? "没有下一次" : timeText(at));
+export const wakeTimeText = (at) => (at === null ? "没有下一次" : timeText(at));
 
 /** Where a wake() differs from its expect (docs/judge-wake-design.md §8). */
 function wakeDifferences(expect, reading, scenario, people) {
@@ -1491,7 +1500,7 @@ const REFUSALS = {
   settled: "已经结算了，线上不会交给代码",
 };
 
-const failureWords = {
+export const failureWords = {
   load: "代码加载不了",
   "no-judge": "judge.js 没有导出 judge 函数",
   threw: "代码抛错",
@@ -1505,7 +1514,7 @@ const failureWords = {
  * What the code asked of the network against the answers the test wrote:
  * a request with no answer, an answer no request used.
  */
-function networkDifferences(answer) {
+export function networkDifferences(answer) {
   const found = [];
   for (const request of answer.requests ?? [])
     if (request.unanswered)

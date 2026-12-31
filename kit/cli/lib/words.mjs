@@ -1,5 +1,5 @@
 // How the commands say things: amounts, failures, console output.
-import { formatUnits, timeText } from "../../runtime/index.mjs";
+import { formatUnits, HOOKS, timeText } from "../../runtime/index.mjs";
 
 /**
  * On the site a judgment has 50 ms of CPU: slower than that here may time
@@ -69,9 +69,14 @@ export const unloadable = (failure) =>
 
 export const isSlow = (ms) => ms > SLOW_MS;
 export const isSlowWake = (ms) => ms > WAKE_SLOW_MS;
+/** What a hook has of CPU on the site: a submission's 50 ms, the rest 200. */
+export const hookSlowMs = (hook) =>
+  HOOKS[hook] === "submit" ? SLOW_MS : WAKE_SLOW_MS;
 
 export const SLOW_NOTE = `标“慢”的判定超过 ${SLOW_MS} 毫秒：线上每次判定只有 ${SLOW_MS} 毫秒 CPU，可能超时`;
 export const SLOW_WAKE_NOTE = `标“慢”的定时更新超过 ${WAKE_SLOW_MS} 毫秒：线上每次只有 ${WAKE_SLOW_MS} 毫秒 CPU，可能超时`;
+
+export const SLOW_HOOK_NOTE = `标“慢”的超过了线上给的 CPU 时间，可能超时：提交的 hook 每次 ${SLOW_MS} 毫秒，别的 ${WAKE_SLOW_MS} 毫秒`;
 
 /**
  * judge.js's top level, when it is slow: the site imports judge.js inside

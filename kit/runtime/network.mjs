@@ -318,3 +318,107 @@ export function requestProblem({ method, address, headers, bodyBytes }, list) {
   if (!allowedBy(list, address)) return `这个地址不在白名单里：${address}`;
   return null;
 }
+
+// ---- The hooks (docs/judge-hooks-design.md §3) ----
+
+/** What differs for a judge.js written with hooks. */
+export const HOOK_NETWORK = Object.freeze({
+  /** onHongbaoEnd may be told of 5000 people at once. */
+  responseBytes: 256 * 1024,
+  /** Kept back from the last request, so the code can still answer. */
+  spareMs: 2000,
+});
+
+export const HOOK_REASONS = Object.freeze({
+  ended: "fetch 只能在 hook 运行时用（跑完以后也不行）",
+  responseTooBig: `返回超过 ${kb(HOOK_NETWORK.responseBytes)}`,
+  notHere: "这个 hook 不能联网（network 里的 only 没有写它）",
+});
+
+/**
+ * `network` in a judge.js with `hooks` (the names it exports): as
+ * readNetwork reads it, and `only`, for each entry the hooks that may ask it
+ * or null for all of them. Entries are given back without their `only`, so
+ * whatever reads the old style's list reads this one.
+ */
+export function readHookNetwork(value, hooks) {
+  if (!Array.isArray(value)) return { ...readNetwork(value), only: [] };
+  const problems = [];
+  const only = [];
+  const bare = value.map((entry, index) => {
+    if (entry === null || typeof entry !== "object" || !("only" in entry)) {
+      only.push(null);
+      return entry;
+    }
+    const { only: named, ...rest } = entry;
+    const where = `network 第 ${index + 1} 个：only `;
+    if (!Array.isArray(named) || named.length === 0)
+      problems.push(`${where}要是数组，写能用这个地址的 hook`);
+    else {
+      const unknown = named.filter((name) => !hooks.includes(name));
+      if (unknown.length > 0)
+        problems.push(
+          `${where}里的 ${unknown.join("、")} 不是这份代码导出的 hook`,
+        );
+    }
+    only.push(Array.isArray(named) ? [...new Set(named)] : null);
+    return rest;
+  });
+  const read = readNetwork(bare);
+  if ("problems" in read) problems.push(...read.problems);
+  return problems.length > 0 ? { problems } : { list: read.list, only };
+}
+
+/**
+ * What each hook may ask in one 红包: `{ hook: addresses }`, as
+ * resolveNetwork resolves them, a hook that may ask nothing left out. Null
+ * when none may.
+ */
+export function resolveHookNetwork(list, only, hooks, values) {
+  if (!Array.isArray(list)) return null;
+  const online = {};
+  for (const hook of hooks) {
+    const addresses = resolveNetwork(
+      list.filter((_, index) => !only[index] || only[index].includes(hook)),
+      values,
+    );
+    if (addresses) online[hook] = addresses;
+  }
+  return Object.keys(online).length > 0 ? online : null;
+}
+
+/**
+ * `backend` as judge.js exports it: `{ backend }`, a bare site
+ * ("https://game.example.com") or `{ param }` naming an 地址参数, null for
+ * none; or `{ problem }`. Never a path: its keys are at the site's root, and
+ * whoever else is on the same site could sign for it.
+ */
+export function readBackend(value) {
+  if (value === undefined || value === null) return { backend: null };
+  if (isParamEntry(value)) return { backend: { param: value.param } };
+  if (typeof value !== "string")
+    return {
+      problem:
+        'backend 要写成 "https://game.example.com"，或者 { param: "地址参数的 key" }',
+    };
+  const read = readEntry(value.endsWith("/") ? value : `${value}/`);
+  if ("problem" in read)
+    return { problem: `backend（${value}）${read.problem}` };
+  const site = read.prefix.slice(0, -1);
+  return new URL(read.prefix).origin === site
+    ? { backend: site }
+    : { problem: `backend（${value}）只写到域名，不带路径` };
+}
+
+/** Which site may push to one 红包: a `{ param }`'s own, null with none. */
+export function resolveBackend(backend, values) {
+  if (!backend) return null;
+  if (typeof backend === "string") return backend;
+  const address = values?.[backend.param];
+  if (typeof address !== "string" || address === "") return null;
+  try {
+    return new URL(address).origin;
+  } catch {
+    return null;
+  }
+}

@@ -5,6 +5,8 @@
 // judgment's requests; here the sandbox's own fetch() does.
 import {
   allowedBy,
+  HOOK_NETWORK,
+  HOOK_REASONS,
   NETWORK_LIMITS,
   NETWORK_REASONS,
   requestProblem,
@@ -137,11 +139,17 @@ export default {
     }
     let answer;
     try {
-      answer = await readUpTo(response, NETWORK_LIMITS.responseBytes);
+      answer = await readUpTo(
+        response,
+        env.HOOKS ? HOOK_NETWORK.responseBytes : NETWORK_LIMITS.responseBytes,
+      );
     } catch {
       return refuse(NETWORK_REASONS.timeout);
     }
-    if (answer === null) return refuse(NETWORK_REASONS.responseTooBig);
+    if (answer === null)
+      return refuse(
+        (env.HOOKS ? HOOK_REASONS : NETWORK_REASONS).responseTooBig,
+      );
     const back = new Headers(response.headers);
     back.delete("set-cookie");
     return new Response(
