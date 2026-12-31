@@ -12,7 +12,12 @@ import { findActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { inMaintenanceMode } from "../runtime/maintenance-mode";
 import { SANDBOXES } from "./claims";
-import { END_GIVEN_UP_MS, type EndReason, endWaits } from "./ending";
+import {
+  END_GIVEN_UP_MS,
+  END_LOST_RUNS,
+  type EndReason,
+  endWaits,
+} from "./ending";
 import { endedEventStatements, endedEvents } from "./events";
 import {
   type Alone,
@@ -101,15 +106,20 @@ const forgetTries = (env: ApiBindings, activityId: string) =>
     .bind(activityId)
     .run();
 
-/**
- * Runs it, if it is due and may (runWake, which looked at the time). `held`:
- * 维护模式 kept its object from running since it was last tried.
- */
+/** What came of it before, as the 红包's object keeps it (runDueWake). */
+export type BeforeEnding = {
+  /** 维护模式 kept its object from running since it was last tried. */
+  held?: boolean;
+  /** So many of the last runs of it began and never came to an end. */
+  lost?: number;
+};
+
+/** Runs it, if it is due and may (runWake, which looked at the time). */
 export async function runEnding(
   env: ApiBindings,
   found: HookedHongbao,
   hooks: JudgeHooks,
-  held = false,
+  { held = false, lost = 0 }: BeforeEnding = {},
 ): Promise<WakeOutcome> {
   if (inMaintenanceMode(env)) return { kind: "wait" };
   let { activity } = found;
@@ -147,6 +157,23 @@ export async function runEnding(
     )
       .bind(firstAt, activityId)
       .run();
+  // Run after run took the object down with it, as thousands of people's data
+  // may take more memory than one has: the next would too. Nothing read here
+  // or in what follows is as large.
+  if (lost >= END_LOST_RUNS && Date.now() - firstAt >= END_GIVEN_UP_MS)
+    return recordEndFailure(
+      env,
+      hongbao,
+      {
+        kind: "memory",
+        detail: `${HOOK} 连着 ${lost} 次都没能跑完，多半是参加的人多、每个人的数据又大，内存不够。按已有的待结算金额结算。`,
+        hung: false,
+        now: Date.now(),
+        fetches: 0,
+        networked: false,
+      },
+      hooks,
+    );
   // Tried once more however long it was away; then it is given up.
   const outcome = await tryEnding(env, hongbao, reason, firstAt, hooks).catch(
     (error): WakeOutcome => {

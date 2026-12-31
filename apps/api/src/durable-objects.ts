@@ -309,6 +309,11 @@ const WAKE_ACTIVITY = "wakeActivityId";
 const WAKE_FAILURES = "wakeFailures";
 /** 维护模式 kept it from running meanwhile (judge/hook-end.ts). */
 const WAKE_HELD = "wakeHeld";
+/**
+ * How many runs of onHongbaoEnd in a row began and never came to an end: the
+ * object itself fell, as past its 128 MB, and no code of its own was told.
+ */
+const WAKE_LOST = "wakeLost";
 /** The 红包 whose reminders the alarm sends (notices/reminders.ts). */
 const REMIND_ACTIVITY = "remindActivityId";
 /** Reminders that could not be sent are tried again this long after. */
@@ -1936,9 +1941,16 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     return this.serialize(async () => {
       const held = (await this.ctx.storage.get(WAKE_HELD)) === true;
       if (held) await this.ctx.storage.delete(WAKE_HELD);
+      const ends = wake?.over === 1;
+      const lost = ends
+        ? ((await this.ctx.storage.get<number>(WAKE_LOST)) ?? 0)
+        : 0;
+      // Kept for good before anything of the run goes out.
+      if (ends) await this.ctx.storage.put(WAKE_LOST, lost + 1);
       const hooks = this.claimHooks(id);
+      const before = { held, lost };
       const outcome: WakeOutcome = wake
-        ? await runWake(this.env, id, hooks, held).catch((error) => {
+        ? await runWake(this.env, id, hooks, before).catch((error) => {
             console.error("activity_wake_failed", {
               activityId: id,
               errorName: error instanceof Error ? error.name : typeof error,
@@ -1946,6 +1958,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
             return { kind: "retry" as const };
           })
         : { kind: "none" };
+      if (ends) await this.ctx.storage.delete(WAKE_LOST);
       if (outcome.kind === "retry") {
         const failures =
           ((await this.ctx.storage.get<number>(WAKE_FAILURES)) ?? 0) + 1;

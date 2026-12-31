@@ -2,6 +2,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sweepActivityLifecycle } from "../src/activities/lifecycle";
 import { getPublicActivity } from "../src/activities/service";
+import { ActivityDO } from "../src/durable-objects";
 import type { ApiBindings } from "../src/env";
 import { sweepKeys } from "../src/judge/keys";
 import { runWake } from "../src/judge/wake";
@@ -530,6 +531,90 @@ describe("执行不了", () => {
     ]);
     await done(id);
     expect(await amounts(id)).toEqual([7]);
+  });
+
+  /** Reading everyone's data takes its object down while `falls`. */
+  function fallen() {
+    const seen = { read: 0, falls: true };
+    let ctx: DurableObjectState | null = null;
+    const proto = ActivityDO.prototype as unknown as {
+      alarm(): Promise<void>;
+      ctx: DurableObjectState;
+    };
+    const wakes = proto.alarm;
+    vi.spyOn(proto, "alarm").mockImplementation(function (this: typeof proto) {
+      ctx = this.ctx;
+      return wakes.call(this);
+    });
+    const db = Object.getPrototypeOf(env.DB) as D1Database;
+    const prepare = db.prepare;
+    vi.spyOn(db, "prepare").mockImplementation(function (
+      this: D1Database,
+      sql: string,
+    ) {
+      const real = prepare.call(this, sql);
+      if (!sql.includes("p.own_state_ciphertext AS ownState")) return real;
+      seen.read += 1;
+      if (!seen.falls) return real;
+      const all = () => {
+        ctx?.abort("Durable Object's isolate exceeded its memory limit.");
+        return new Promise<never>(() => {});
+      };
+      return { bind: () => ({ all }) } as unknown as D1PreparedStatement;
+    });
+    return seen;
+  }
+  /** The 5-minute sweep comes by, and the alarm that sets. */
+  async function sweeps(id: string, minutes: number) {
+    clock.ahead += minutes * MINUTE;
+    await sweepActivityLifecycle(bindings).catch(() => {});
+    await alarm(id).catch(() => {});
+    await scheduler.wait(20);
+  }
+
+  it("is given up after ten minutes of taking its object down each time", async () => {
+    const user = await actor();
+    const id = await opened(GIVES);
+    await join(id, user);
+    await submit(id, user, "add 7");
+    await pastDeadline(id);
+    const seen = fallen();
+    await sweeps(id, 0);
+    await sweeps(id, 5);
+    await sweeps(id, 4);
+    expect(seen.read).toBeGreaterThanOrEqual(3);
+    expect(await failures(id)).toEqual([]);
+    await waits(id);
+    const { read } = seen;
+    await sweeps(id, 2);
+    await done(id);
+    expect(seen.read).toBe(read);
+    expect(await failures(id)).toMatchObject([
+      {
+        hook: "onHongbaoEnd",
+        kind: "memory",
+        detail: expect.stringContaining("没能跑完"),
+        paused: 0,
+      },
+    ]);
+    expect(await amounts(id)).toEqual([7]);
+  });
+
+  it("runs however long its object was away, once it no longer falls", async () => {
+    const user = await actor();
+    const id = await opened(GIVES);
+    await join(id, user);
+    await submit(id, user, "add 7");
+    await pastDeadline(id);
+    const seen = fallen();
+    await sweeps(id, 0);
+    expect(seen.read).toBeGreaterThan(0);
+    await waits(id);
+    seen.falls = false;
+    await sweeps(id, 60);
+    await done(id);
+    expect(await failures(id)).toEqual([]);
+    expect(await amounts(id)).toEqual([12]);
   });
 
   it("runs after 维护模式, whose time is not counted", async () => {

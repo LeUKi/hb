@@ -35,7 +35,7 @@ import { decryptString, encryptString } from "../security/crypto";
 import { SANDBOXES, stateOf } from "./claims";
 import { endWaits, endWaitsSql, hasEndSql } from "./ending";
 import { waitingEventSql } from "./events";
-import { runEnding } from "./hook-end";
+import { type BeforeEnding, runEnding } from "./hook-end";
 import { runDueHook } from "./hook-run";
 import { ledgerHongbao, ownData, pendingTotal, poolLeft } from "./ledger";
 import { declarationsFor, judgedParams } from "./params";
@@ -586,8 +586,7 @@ export async function runWake(
   env: ApiBindings,
   activityId: string,
   hooks: JudgeHooks = {},
-  /** 维护模式 held it up since it was last tried (hook-end.ts). */
-  held = false,
+  before: BeforeEnding = {},
 ): Promise<WakeOutcome> {
   const [activity, row, waiting] = await Promise.all([
     findActivity(env, activityId),
@@ -604,7 +603,7 @@ export async function runWake(
   if (Date.now() < waiting.dueAt) return { kind: "early", at: waiting.dueAt };
   const opened = hooksOf(row);
   if (opened && endWaits(activity, row) !== null)
-    return runEnding(env, { activity, row, opened }, hooks, held);
+    return runEnding(env, { activity, row, opened }, hooks, before);
   if (activityStatus(activity) !== "active") return { kind: "none" };
   if (!(await takesClaims(env, activity))) return { kind: "wait" };
   if (opened) return runDueHook(env, { activity, row, opened }, hooks);
