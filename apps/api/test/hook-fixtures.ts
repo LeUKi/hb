@@ -214,7 +214,7 @@ export const timers = async (id: string) =>
       "SELECT user_id AS userId, kind, key, due_at AS dueAt, tries, title, message, enabled FROM judge_timers WHERE activity_id = ? ORDER BY kind, user_id, due_at",
     )
       .bind(id)
-      .all()
+      .all<{ dueAt: number } & Record<string, unknown>>()
   ).results;
 export const opening = async (id: string) =>
   JSON.parse(

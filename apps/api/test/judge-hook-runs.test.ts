@@ -628,7 +628,16 @@ const runs = async (id: string) =>
         "SELECT n, hook, due_at AS dueAt, ran_at AS ranAt, judged_before AS judgedBefore, ends, bytes, ledger_ciphertext AS ledger FROM judge_wakes WHERE activity_id = ? ORDER BY n",
       )
         .bind(id)
-        .all<{ n: number; ledger: string } & Record<string, unknown>>()
+        .all<{
+          n: number;
+          hook: string;
+          dueAt: number;
+          ranAt: number;
+          judgedBefore: number;
+          ends: number;
+          bytes: number;
+          ledger: string;
+        }>()
     ).results.map(async ({ ledger, ...row }) => ({
       ...row,
       ledger: JSON.parse(
@@ -1168,14 +1177,14 @@ describe("定时", () => {
 });
 
 describe("加注", () => {
-  const raise = (id: string, user: Actor, amount: string) =>
-    post(user, `/api/activities/${id}/raises`, {
+  const raise = async (id: string, user: Actor, amount: string) => {
+    const response = await post(user, `/api/activities/${id}/raises`, {
       requestId: crypto.randomUUID(),
       kind: "amount",
       amount,
-    }).then((response) => {
-      expect(response.status).toBe(200);
     });
+    expect(response.status).toBe(200);
+  };
   /** The clock where the minute has most of itself left. */
   const early = () => {
     clock.ahead += minute(Date.now()) - Date.now() + 1;
