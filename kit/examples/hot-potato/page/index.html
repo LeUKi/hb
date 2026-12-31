@@ -93,6 +93,8 @@
       /** 自己拿着山芋时几点炸；没拿着是 undefined。 */
       const myPotato = () =>
         me?.signedIn && me.timers.find(({ key }) => key === "potato")?.at;
+      /** 山芋刚到他手上：原来没有，或者扔出去又回来了，时间变了。 */
+      const newPotato = (had) => Boolean(myPotato()) && myPotato() !== had;
 
       function draw() {
         if (!hongbao) return;
@@ -121,7 +123,7 @@
             ? "山芋在你手上，点一个人扔过去"
             : joined
               ? `你有 ${me.pending} ${hongbao.unit} 待结算，山芋不在你手上`
-              : "参加就先记一份，没被炸过的人最后平分剩下的";
+              : "参加就先记一份。山芋在你手上炸了，待结算减半；没被炸过的人最后平分剩下的";
         drawPeople(open && Boolean(at) && !busy);
         tick();
       }
@@ -169,12 +171,15 @@
 
       /** 参加和扔都走这里：一次只做一件，回复写在卡片里。 */
       async function act(run) {
+        const had = myPotato();
         busy = true;
         draw();
         say("正在提交…");
         try {
           const result = await run();
-          say(result.judged ? (result.reply ?? "") : failed(result));
+          // 回复比山芋晚到：山芋已经在他手上了，这句也过时了。
+          if (result.judged && newPotato(had)) say("");
+          else say(result.judged ? (result.reply ?? "") : failed(result));
         } finally {
           busy = false;
           draw();
@@ -217,7 +222,7 @@
         const had = myPotato();
         me = next;
         // 山芋刚到手上：卡片里上一次的回复过时了。
-        if (!had && myPotato()) say("");
+        if (newPotato(had)) say("");
         draw();
         drawReminders();
       }
