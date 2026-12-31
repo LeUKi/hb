@@ -1053,6 +1053,8 @@ async function finishAttempt(
   let queryBackoff = countsAnew ? 0 : task.queryBackoffCount;
   /** 400 in unknown words: when it is sent again; undefined for the rest. */
   let refusalRetryAt: number | null | undefined;
+  /** To be sent again at `nextSend`, looked up until then (not_found). */
+  let waitsToSend = false;
   const noOrderEvidence =
     operation === "send" &&
     result.noOrderEvidence === "protocol_rejection_v1" &&
@@ -1240,6 +1242,12 @@ async function finishAttempt(
         if (at !== null && at <= now) sendBlock = null;
         else if (at !== null) nextQuery = Math.min(nextQuery, at);
       }
+      const goesAgain = async () =>
+        (await permitsRecoverySend(env, task, now)) &&
+        !hasOrder(task) &&
+        observedAt === null &&
+        sendBlock === null &&
+        (await credentialPassed(env, merchant.id, merchant.credentialVersion));
       if (
         isOrdinaryPayment(task) &&
         !beside &&
@@ -1251,13 +1259,8 @@ async function finishAttempt(
         // answer, or as many stand aside as may. Asked again meanwhile, so
         // that the payments behind go on as soon as it can stand aside.
         nextQuery = Math.min(nextQuery, nextSend);
-      } else if (
-        (await permitsRecoverySend(env, task, now)) &&
-        !hasOrder(task) &&
-        observedAt === null &&
-        sendBlock === null &&
-        (await credentialPassed(env, merchant.id, merchant.credentialVersion))
-      ) {
+        waitsToSend = result.kind === "not_found" && (await goesAgain());
+      } else if (await goesAgain()) {
         nextAction = "send";
         nextSend = Math.max(
           nextSend ?? now + backoff(sendBackoff, "send"),
@@ -1329,7 +1332,7 @@ async function finishAttempt(
         orderEvidence === null &&
         mayStandAside(
           sendBlock,
-          nextAction === "send"
+          nextAction === "send" || waitsToSend
             ? nextSend
             : sendBlock !== null
               ? (refusalRetryAt ?? nextSend)

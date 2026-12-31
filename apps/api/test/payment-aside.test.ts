@@ -654,6 +654,38 @@ describe("让到一边", () => {
     );
   });
 
+  it.each(["timeout", "down"] as const)(
+    "has the fourth change places with one due to go out again, as each send of it comes to nothing (%s)",
+    async (kind) => {
+      const f = await fixture(6);
+      const credit = fakeCredit();
+      const [fourth, ...behind] = f.numbers.slice(3);
+      let well = false;
+      credit.send((no) =>
+        no === fourth ? kind : well || behind.includes(no) ? "ok" : "words",
+      );
+      await until(f, credit, () => credit.sends().includes(fourth ?? ""));
+      for (const id of f.tasks.slice(0, 3))
+        expect(await standsAside(id)).toBe(true);
+      // From here on all but the fourth would go through.
+      well = true;
+      const from = now;
+      await until(f, credit, () => credit.paid.length === 5, 200);
+      expect(now - from).toBeLessThan(HOUR);
+      expect(credit.paid).not.toContain(fourth);
+      // Still sent again at its times, and it holds up nobody.
+      const sent = credit.sends().filter((no) => no === fourth).length;
+      await until(
+        f,
+        credit,
+        () => credit.sends().filter((no) => no === fourth).length > sent,
+        200,
+      );
+      await until(f, credit, () => standsAside(f.tasks[3]));
+      expect((await merchant(f)).activeTaskId).toBeNull();
+    },
+  );
+
   it("lets the fourth stand aside within minutes of there being room, though it goes again only in half an hour", async () => {
     const f = await fixture(5);
     const credit = fakeCredit();
