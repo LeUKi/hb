@@ -11,6 +11,7 @@ import { AnimatePresence } from "motion/react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { optionLines, paramLine } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
+import { siteLabel } from "../../lib/cover-tags";
 import { type useJudgeActivities, useJudgePageCode } from "../../lib/judge";
 import { squareRecordOf } from "../../lib/records";
 import { useIdentity } from "../../lib/session";
@@ -832,7 +833,7 @@ export function PublicJudgePage({
                     writtenAddress(entry) !== null && "font-mono",
                   )}
                 >
-                  {networkWords(entry, params)}
+                  {siteLabel(networkWords(entry, params))}
                 </li>
               ))}
               {backend && (
@@ -840,14 +841,14 @@ export function PublicJudgePage({
                   <span className={backend.site ? "font-mono" : undefined}>
                     {backend.words}
                   </span>
-                  <span className="text-ink-3"> · 会推送结果到红包</span>
+                  <span className="text-ink-3"> · 会把结果推送过来</span>
                 </li>
               )}
             </ul>
             <p className="text-sm text-ink-2">
               {version?.network
-                ? "领的人提交的内容会发到这些地址，由对方的服务器决定发不发、发多少，对方随时能改。"
-                : "判定器按这个网站推送的结果判定，由对方的服务器决定发不发、发多少，对方随时能改。"}
+                ? "领的人提交的内容会发到这些地址，由对方的网站决定发不发、发多少，对方随时能改。"
+                : "判定器按这个网站推送过来的结果判定，由对方决定发不发、发多少，对方随时能改。"}
             </p>
           </Panel>
         </PageSection>

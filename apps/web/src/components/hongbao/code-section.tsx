@@ -17,7 +17,7 @@ import {
   sortedJson,
 } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
-import { onlineSites } from "../../lib/cover-tags";
+import { onlineSites, siteDoes, siteLabel } from "../../lib/cover-tags";
 import { textDigest } from "../../lib/judge";
 import { switchOverlay } from "../../lib/overlay";
 import { openingLabel } from "../../lib/roster-time";
@@ -621,12 +621,12 @@ function CodeBody({
           <div className="grid gap-1">
             <span className="text-xs text-ink-3">联网</span>
             <ul className="grid gap-0.5">
-              {onlineSites(judge).map(({ address, pushes }) => (
+              {onlineSites(judge).map(({ address, ...site }) => (
                 <li key={address} className="text-sm break-all text-ink">
-                  <span className="font-mono">{address}</span>
+                  <span className="font-mono">{siteLabel(address)}</span>
                   {/* Its 事件 (docs/judge-hooks-design.md §3). */}
-                  {pushes && (
-                    <span className="text-ink-3"> · 会推送结果到这个红包</span>
+                  {judge.backend && (
+                    <span className="text-ink-3"> · {siteDoes(site)}</span>
                   )}
                   {/* 地址参数 (docs/judge-address-design.md §5). */}
                   {judge.networkFilled?.includes(address) && (
@@ -635,10 +635,15 @@ function CodeBody({
                 </li>
               ))}
             </ul>
+            <p className="text-sm text-ink">
+              {judge.network
+                ? "判定时，可能把你的数字 ID、用户名、昵称、头像、等级和输入发给这些网站。"
+                : "判定器按这个网站推送过来的结果判定，本站没法核对对不对。"}
+            </p>
             <p className="text-xs text-ink-3">
               {judge.network
-                ? `判定时，判定器会访问这些网址，可能把你的数字 ID、用户名、昵称、头像、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。${judge.backend ? "推送来的结果也一样。" : ""}`
-                : "判定器不访问别的网站，不会把你的输入发出去；它按这个网站推送的内容判定，本站没法核对推送的内容对不对。"}
+                ? `判定结果取决于这些网站的回复${judge.backend ? "和推送过来的结果" : ""}；红包开放后它们也可能变，本站没法核对。`
+                : "判定器自己不访问别的网站，不会把你的输入发出去。"}
             </p>
           </div>
         ) : (

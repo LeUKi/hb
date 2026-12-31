@@ -1,4 +1,5 @@
 import {
+  type AmountUnit,
   formatCount,
   JUDGE_NOTICES_MAX,
   type MyStanding,
@@ -158,6 +159,25 @@ function OpeningWaiting({ activityId }: { activityId: string }) {
   );
 }
 
+/**
+ * Their 待结算, its figure rolling as each judgment moves it. Not at 0 from
+ * the start (one who only joined, or helped); one that came down to 0 while
+ * they watch says so.
+ */
+function Pending({ pending, unit }: { pending: string; unit: AmountUnit }) {
+  const some = minorOf(pending) !== 0;
+  const had = useRef(some);
+  if (some) had.current = true;
+  return (
+    <Reveal show={had.current}>
+      <p className="text-sm text-ink-2">
+        <RollingText text={`待结算 ${amountText(pending, unit)}`} />
+        {some && "，判定器结算或红包结束时发给你"}
+      </p>
+    </Reveal>
+  );
+}
+
 /** Past its time by this, a run that said nothing of them took it. */
 const OWN_NEXT_LATE_MS = 60_000;
 
@@ -170,7 +190,7 @@ function OwnNext({ at }: { at: number }) {
   return at + OWN_NEXT_LATE_MS > now ? (
     <p className="text-sm text-ink-2 tabular-nums" data-hb-part="own-next">
       {at > now
-        ? `你的下次更新 ${openingLabel(at, now)} · 还有 ${countdown(Math.max(1000, at - now))}`
+        ? `你的记录下次更新 ${openingLabel(at, now)} · 还有 ${countdown(Math.max(1000, at - now))}`
         : "时间到了，正在更新…"}
     </p>
   ) : null;
@@ -388,15 +408,7 @@ function ActionHint({
                 </Swap>
               </Reveal>
             </div>
-            {/* Its figure rolls as each judgment moves it. */}
-            <p className="text-sm text-ink-2">
-              <RollingText
-                text={`待结算 ${amountText(standing.pending, activity.unit)}`}
-              />
-              {/* Nothing to send at 0 (one who only helped, 2026-12-22). */}
-              {minorOf(standing.pending) !== 0 &&
-                "，判定器结算或红包结束时发给你"}
-            </p>
+            <Pending pending={standing.pending} unit={activity.unit} />
             {runs && standing.timers?.[0] && (
               <OwnNext at={standing.timers[0].at} />
             )}

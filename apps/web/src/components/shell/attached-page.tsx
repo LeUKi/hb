@@ -78,6 +78,7 @@ import { Button } from "../ui/button";
 import { radius, Squircle, SquirclePlate, SquircleTop } from "../ui/squircle";
 import {
   heldAtom,
+  pageSilentAtom,
   requestAtom,
   type Stop,
   sheetStopAtom,
@@ -551,6 +552,12 @@ function PageFrame({ url }: { url: string }) {
     const timer = window.setTimeout(() => setLate(true), GREET_MS);
     return () => window.clearTimeout(timer);
   }, [greeted]);
+  const silent = needed && late && !greeted;
+  const setSilent = useSetAtom(pageSilentAtom);
+  useEffect(() => {
+    setSilent(silent);
+    return () => setSilent(false);
+  }, [silent, setSilent]);
   return (
     <>
       {!ready && (
@@ -572,17 +579,15 @@ function PageFrame({ url }: { url: string }) {
         allow={PAGE_FEATURES}
         sandbox={PAGE_SANDBOX}
       />
-      <Silent
-        show={needed && late && !greeted}
-        onReload={() => setReload((count) => count + 1)}
-      />
+      <Silent show={silent} onReload={() => setReload((count) => count + 1)} />
     </>
   );
 }
 
 /**
- * 网页没有反应, over the page's foot: it may yet come (this goes by itself
- * then), or be one that says nothing to this page and works all the same.
+ * 这个网页没有反应, over the page's head: it may yet come (this goes by
+ * itself then), or be one that says nothing to this page and works all the
+ * same, so what is under it stays in reach.
  */
 function Silent({ show, onReload }: { show: boolean; onReload: () => void }) {
   const reduced = useReducedMotionPref();
@@ -590,18 +595,18 @@ function Silent({ show, onReload }: { show: boolean; onReload: () => void }) {
     <AnimatePresence>
       {show && (
         <motion.div
-          className="pointer-events-none absolute inset-x-0 bottom-0 grid justify-items-center p-4"
-          initial={{ opacity: 0, y: reduced ? 0 : 12 }}
+          className="pointer-events-none absolute inset-x-0 top-0 grid justify-items-center p-4"
+          initial={{ opacity: 0, y: reduced ? 0 : -12 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: reduced ? 0 : 12 }}
+          exit={{ opacity: 0, y: reduced ? 0 : -12 }}
           transition={{ duration: 0.26, ease }}
         >
           <Squircle radius={radius.card}>
-            <div className="pointer-events-auto flex items-center gap-3 bg-raised py-2.5 pr-2.5 pl-4 raised">
-              <p role="status" className="text-sm text-ink">
-                网页没有反应
+            <div className="pointer-events-auto flex items-center gap-4 bg-raised py-3 pr-3 pl-5 raised">
+              <p role="status" className="text-base text-ink">
+                这个网页没有反应
               </p>
-              <Button size="sm" onClick={onReload}>
+              <Button size="sm" variant="primary" onClick={onReload}>
                 刷新
               </Button>
             </div>

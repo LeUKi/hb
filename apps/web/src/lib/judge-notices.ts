@@ -16,10 +16,10 @@ export type JudgeNoticesRequest = JudgeNoticesNeeded & {
   /** hb.reserve(): how many of `usable` are set aside for it already. */
   kept?: number;
   /**
-   * hb.remind(): the reminders they are for, `title` of one alone; nothing
-   * else about them is told.
+   * hb.remind(): the reminders they are for, and what each is called and
+   * when it comes; nothing else about them is told.
    */
-  reminder?: { keys: string[]; title: string | null };
+  reminder?: { keys: string[]; list: { title: string; at: number }[] };
   /** hb.reserve(): what they have is still being read; nothing to agree to. */
   reading?: boolean;
   /** The last try was not saved. */

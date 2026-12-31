@@ -3,6 +3,7 @@ import {
   adminJudgeBackendStopSchema,
   JUDGE_BACKEND_REASON,
 } from "@hb/contracts";
+import { TriangleAlert } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useRef, useState } from "react";
 import { refused } from "../../../lib/activities";
@@ -12,7 +13,8 @@ import {
 } from "../../../lib/admin";
 import { fullTime } from "../../../lib/roster-time";
 import { counter } from "../../hongbao-form/fields";
-import { EmptyNote, PageSection, Panel } from "../../page/page";
+import { BackendLifted, BackendStops } from "../../judges/judge-backends";
+import { Callout, EmptyNote, PageSection, Panel } from "../../page/page";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
 import { Button } from "../../ui/button";
 import { Field, isPlainEnter, Switch, TextInput } from "../../ui/field";
@@ -27,6 +29,16 @@ const failed = (failure: unknown) =>
   refused(failure)
     ? failure.message
     : "保存没有完成：网络或服务出了问题。可以再试一次。";
+
+/** What becomes of a 红包 stopped with its backend. */
+const stoppedWords =
+  "停用后不能再领，已经记下的待结算照常发。剩下的：用🐟额发的退回红包作者；用 LDC 商户或三方积分发的，领一笔才扣一笔，没领的不会扣。";
+
+const ForGood = ({ count }: { count: number }) => (
+  <Callout tone="danger" icon={TriangleAlert}>
+    这 {count} 个红包停用后不能恢复，恢复后端也不行。
+  </Callout>
+);
 
 /** What a question is about: 停用 of a site, or one of a stopped one's. */
 type Asking =
@@ -102,14 +114,7 @@ function StopDialog({
       }}
       busy={write.isPending}
       title="停用这个后端？"
-      text={
-        <>
-          <span className="font-mono break-all text-ink">{origin}</span>
-          <span className="mt-1 block">
-            停用后，所有判定器都连不上它，它推送的事件也不再处理；用到它的红包不能再开放。正在进行的红包照常能提交，定时更新也照常。
-          </span>
-        </>
-      }
+      text={<span className="font-mono break-all text-ink">{origin}</span>}
       error={error}
       actions={
         <>
@@ -124,11 +129,20 @@ function StopDialog({
             aria-disabled={write.isPending || undefined}
             onClick={submit}
           >
-            {write.isPending ? "正在停用…" : "停用"}
+            {write.isPending
+              ? "正在停用…"
+              : hongbao && count > 0
+                ? `停用后端和 ${count} 个红包`
+                : "停用"}
           </Button>
         </>
       }
     >
+      <BackendStops
+        who="所有判定器"
+        going={hongbao ? 0 : count}
+        back="在“已停用”里随时能恢复后端。"
+      />
       <Field
         label="原因"
         htmlFor="judge-backend-reason"
@@ -148,12 +162,17 @@ function StopDialog({
         />
       </Field>
       {count > 0 && (
-        <Switch
-          checked={hongbao}
-          label={`把用到它的 ${count} 个红包也停用`}
-          description="停用后不能再领，也不能恢复。剩下的，用🐟额发的退回红包作者，别的不再发放。"
-          onChange={setHongbao}
-        />
+        <div className="grid gap-2">
+          <Switch
+            checked={hongbao}
+            label={`把用到它的 ${count} 个红包也停用`}
+            description={stoppedWords}
+            onChange={setHongbao}
+          />
+          <Reveal show={hongbao}>
+            <ForGood count={count} />
+          </Reveal>
+        </div>
       )}
     </ConfirmDialog>
   );
@@ -203,14 +222,7 @@ function StoppedDialog({
           : `把用到它的 ${last?.count ?? 0} 个红包也停用？`
       }
       text={
-        <>
-          <span className="font-mono break-all text-ink">{last?.origin}</span>
-          <span className="mt-1 block">
-            {lifting
-              ? "恢复后，判定器又能连它，它推送的事件也会处理。停用时推送过来的没有收下，要它再推送一次。"
-              : "停用后不能再领，也不能恢复。剩下的，用🐟额发的退回红包作者，别的不再发放。"}
-          </span>
-        </>
+        <span className="font-mono break-all text-ink">{last?.origin}</span>
       }
       error={error}
       actions={
@@ -236,7 +248,16 @@ function StoppedDialog({
           </Button>
         </>
       }
-    />
+    >
+      {lifting ? (
+        <BackendLifted who="判定器" />
+      ) : (
+        <>
+          <p className="text-sm text-ink-2">{stoppedWords}</p>
+          <ForGood count={last?.count ?? 0} />
+        </>
+      )}
+    </ConfirmDialog>
   );
 }
 
@@ -372,7 +393,7 @@ export function JudgeBackends() {
       <PageSection
         id="judge-backends"
         title="正在用的后端"
-        description="进行中的红包会连这些网站，由它们算结果；标了“会推送事件”的，还会自己把结果推送过来。"
+        description="进行中的红包用到的网站，由它们算结果：有的在判定时去问，有的会自己把结果推送过来。"
       >
         <Swap
           id={
@@ -410,7 +431,7 @@ export function JudgeBackends() {
                           {[
                             `${site.hongbao} 个红包`,
                             judgesLine(site),
-                            site.pushes ? "会推送事件" : "",
+                            site.pushes ? "会把结果推送过来" : "",
                           ]
                             .filter(Boolean)
                             .join(" · ")}
@@ -418,7 +439,7 @@ export function JudgeBackends() {
                         {site.keysReplacedAt !== undefined && (
                           <span className="text-xs text-warning">
                             它的公钥 {fullTime(site.keysReplacedAt)}{" "}
-                            全部换过，可能换了主人。
+                            全部换过，可能换了主人，或者有人在冒充它。
                           </span>
                         )}
                       </span>

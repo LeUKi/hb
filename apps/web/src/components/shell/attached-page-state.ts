@@ -46,6 +46,12 @@ export const heldAtom = atom<Held>({
  */
 export const requestAtom = atom({ n: 0, open: true });
 
+/**
+ * The page held is one its 红包 is played in alone (meta.pageOnly) and has
+ * said nothing since it opened: 这个网页没有反应, over it and on the 红包.
+ */
+export const pageSilentAtom = atom(false);
+
 /** Wide enough for the page beside the 红包 window. */
 export const WIDE = "(min-width: 900px) and (min-height: 560px)";
 

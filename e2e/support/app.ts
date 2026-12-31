@@ -230,8 +230,21 @@ export async function setInArial(page: Page) {
   await page.evaluate(() => document.fonts.ready);
 }
 
-/** With SHOT=<folder>: what the page looks like here, for a look at it. */
+/**
+ * With SHOT=<folder>: what the page looks like here, for a look at it, and
+ * with SHOT_PHONE=1 at a phone's width too.
+ */
 export async function shot(page: Page, name: string) {
-  if (process.env.SHOT)
-    await page.screenshot({ path: `${process.env.SHOT}/${name}.png` });
+  const folder = process.env.SHOT;
+  if (!folder) return;
+  // What is still opening, open.
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: `${folder}/${name}.png` });
+  const size = page.viewportSize();
+  if (!process.env.SHOT_PHONE || !size) return;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: `${folder}/${name}-phone.png` });
+  await page.setViewportSize(size);
+  await page.waitForTimeout(900);
 }

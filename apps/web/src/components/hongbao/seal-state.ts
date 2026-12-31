@@ -40,6 +40,7 @@ export function sealOf({
   drawStep,
   queue = null,
   waiting = false,
+  page = null,
 }: {
   activity: HongbaoActivity;
   view: PublicView;
@@ -63,6 +64,8 @@ export function sealOf({
   queue?: { ahead: number; seconds?: number } | null;
   /** Their claim waits for its share, known from a reloaded page. */
   waiting?: boolean;
+  /** Its 附带网页 is open beside it, and has said nothing if `silent`. */
+  page?: "open" | "silent" | null;
 }) {
   const phase: HongbaoPhase = mine ? "open" : view.ended ? "ended" : "closed";
   const isDraw = activity.mode === "timed_draw";
@@ -145,7 +148,11 @@ export function sealOf({
               : gate === "login"
                 ? `登录后${verb}`
                 : entry === "page"
-                  ? `点「${glyph}」，在网页里玩`
+                  ? page === "silent"
+                    ? "附带网页没有反应，先刷新它"
+                    : page === "open"
+                      ? "在附带网页里玩"
+                      : `点「${glyph}」，在网页里玩`
                   : retry
                     ? `点「${glyph}」重试原提交`
                     : entry === "join"

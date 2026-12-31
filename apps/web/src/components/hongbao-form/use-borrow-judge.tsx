@@ -2,6 +2,7 @@ import type { JudgePage } from "@hb/contracts";
 import { useState } from "react";
 import { fixedAddresses } from "../../../../../kit/runtime/network.mjs";
 import { refused } from "../../lib/activities";
+import { siteLabel } from "../../lib/cover-tags";
 import { fetchJudgePage } from "../../lib/judge";
 import { addressLabel, backendOf } from "../judges/judge-bits";
 import { noticeWords } from "../judges/judge-notice";
@@ -41,14 +42,15 @@ function sendsWords({
   backend: string | null;
 }) {
   const does = [
-    network.length > 0 && `把领的人提交的内容发到 ${network.join("、")}`,
+    network.length > 0 &&
+      `把领的人提交的内容发到 ${network.map(siteLabel).join("、")}`,
     backend &&
       (network.includes(`${backend}/`)
         ? "按那里推送的结果判定"
         : `按 ${backend} 推送的结果判定`),
   ].filter(Boolean);
   if (does.length === 0) return "";
-  return `它会${does.join("，也会")}。那不是本站，也不是你的服务器。${filled.length ? `也会发到你自己填的${filled.join("、")}。` : ""}`;
+  return `它会${does.join("，也会")}。那不是本站，也不是你的网站。${filled.length ? `也会发到你自己填的${filled.join("、")}。` : ""}`;
 }
 
 export function useBorrowJudge() {
@@ -186,7 +188,7 @@ export function useBorrowJudge() {
   const risk = asking && (
     <>
       <p>
-        判定结果由对方的服务器决定，对方随时能改，可能让奖池被领走，或者谁都领不到。
+        判定结果由对方的网站决定，对方随时能改，可能让奖池被领走，或者谁都领不到。
       </p>
       <p>只在你信任 @{asking.page.author.username} 时使用。</p>
     </>

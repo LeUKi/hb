@@ -43,6 +43,7 @@ import {
   fullTime,
 } from "../../lib/roster-time";
 import { amountText, shownAmount, unitOf } from "../../lib/units";
+import { TypedInput } from "../hongbao/typed-input";
 import {
   type LazyList,
   LazyListEnd,
@@ -354,9 +355,7 @@ function RecordBody({
           // Another's, of a 封票 one (docs/judge-wake-design.md §5).
           <p className="text-sm text-ink-3">结束后才看得到</p>
         ) : row.join ? null : (
-          <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink">
-            {row.input}
-          </p>
+          <TypedInput text={row.input} className="text-sm text-ink" />
         ))}
       {row.message && (
         <p className="text-sm break-words text-ink-2">回复：{row.message}</p>
@@ -983,6 +982,12 @@ export function JudgeRecordsView({
             />
             <Panel className="p-5">
               <Facts
+                // Five of them: three and two, not four and one.
+                className={
+                  facts.data.pending !== undefined
+                    ? "@wide/window:grid-cols-3"
+                    : undefined
+                }
                 items={[
                   {
                     label: "提交",

@@ -60,11 +60,12 @@ export function useJudgeBoard(activity: BoardActivity) {
 /**
  * What the code wrote last is where it stands, or how it ended when the
  * code (or its last share or 奖池 taken) ended it. Ended by anything else,
- * it still says what to do next: from before the end.
+ * it may still say what to do next: the last there was, before the end or
+ * by its onHongbaoEnd.
  */
 export const stateTitle = (activity: BoardActivity, view: PublicView) =>
   view.ended && view.endReason !== "sold_out" && !activity.judge?.endedByCode
-    ? "结束前的状态"
+    ? "最后的状态"
     : "红包状态";
 
 /**

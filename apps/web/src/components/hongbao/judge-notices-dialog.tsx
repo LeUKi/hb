@@ -10,6 +10,7 @@ import {
   useReminderNotices,
   watchWords,
 } from "../../lib/notices";
+import { openingLabel } from "../../lib/roster-time";
 import { useSettledPress } from "../../lib/use-settled-press";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
@@ -80,6 +81,40 @@ function useNow(request: JudgeNoticesRequest | null):
   return data.judgeNotices ?? { ...request, missing: 0, free: 0, fit: 0 };
 }
 
+/** The reminders about to be on: the first ones, and how many more. */
+const LISTED = 5;
+function ReminderList({
+  list,
+}: {
+  list: NonNullable<JudgeNoticesRequest["reminder"]>["list"];
+}) {
+  return (
+    <ul className="grid gap-1 text-sm">
+      {list.slice(0, LISTED).map(({ title, at }) => (
+        <li
+          key={`${at} ${title}`}
+          className="flex items-baseline justify-between gap-3"
+        >
+          <span className="min-w-0 text-ink [overflow-wrap:anywhere]">
+            {title}
+          </span>
+          <time
+            dateTime={new Date(at).toISOString()}
+            className="shrink-0 text-ink-3 tabular-nums"
+          >
+            {openingLabel(at)}
+          </time>
+        </li>
+      ))}
+      {list.length > LISTED && (
+        <li className="text-ink-3">
+          还有 {formatCount(list.length - LISTED)} 条
+        </li>
+      )}
+    </ul>
+  );
+}
+
 /**
  * 判定器微通知 (docs/judge-wake-design.md §4): before the first submission to
  * a 红包 whose 判定器 calls people back, how many are set aside and why.
@@ -130,14 +165,24 @@ export function JudgeNoticesDialog() {
       // Agreed, the submission is on its way: it closes on its answer.
       busy={sending}
       firm
-      title={
-        short
-          ? `还差 ${formatCount(said.current)} 条微通知`
-          : `${set} ${need} 条微通知`
-      }
+      title={`${reminder ? "打开提醒，" : ""}${
+        short ? `还差 ${formatCount(said.current)}` : `${set} ${need}`
+      } 条微通知`}
       text={
         reminder
-          ? watchWords.remind(reminder.title, wanted, now?.kept ?? kept ?? 0)
+          ? watchWords.remind(
+              wanted,
+              now?.kept ?? kept ?? 0,
+              short
+                ? {
+                    free: Math.max(
+                      0,
+                      wanted - (now?.kept ?? kept ?? 0) - said.current,
+                    ),
+                    missing: said.current,
+                  }
+                : null,
+            )
           : watchWords.judgeAsk(
               wanted,
               alone ? (now?.kept ?? kept) : undefined,
@@ -189,6 +234,7 @@ export function JudgeNoticesDialog() {
         </>
       }
     >
+      {reminder && <ReminderList list={reminder.list} />}
       {short ? (
         <AddNoticesSteps
           missing={said.current}

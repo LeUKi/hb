@@ -34,7 +34,10 @@ import {
   useOmniboxMode,
 } from "../omnibox/state";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
-import { useAttachedPageOpener } from "../shell/attached-page-state";
+import {
+  pageSilentAtom,
+  useAttachedPageOpener,
+} from "../shell/attached-page-state";
 import { useDrawStep } from "./clock";
 import { sealOf, useDrawMoments } from "./seal-state";
 
@@ -134,6 +137,8 @@ export function useHongbao(data: HongbaoData) {
   const pendingRetry = unconfirmed.claims[activity.id] ?? null;
   const retry = Boolean(pendingRetry);
   const drawStep = useDrawStep(view);
+  const attached = useAttachedPageOpener();
+  const silent = useAtomValue(pageSilentAtom);
   const {
     phase,
     isDraw,
@@ -161,6 +166,7 @@ export function useHongbao(data: HongbaoData) {
     drawStep,
     queue: spinning && queue ? queue : null,
     waiting: Boolean(waiting),
+    page: attached.isOpen ? (silent ? "silent" : "open") : null,
   });
   const reveal = useDrawMoments(mine, drawStep);
 
@@ -226,7 +232,6 @@ export function useHongbao(data: HongbaoData) {
     else if (humanCheckAhead) loadTurnstile().catch(() => {});
   }, [humanCheckAhead]);
 
-  const attached = useAttachedPageOpener();
   const press = () => {
     if (phase !== "closed" || spinning || draft || paused) return;
     if (entry === "done") return;

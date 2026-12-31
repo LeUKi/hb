@@ -104,18 +104,26 @@ export const watchWords = {
           : "不预留也能接着玩，只是收不到私信。"
     }`,
   /**
-   * Of the reminders a 红包 offers them (docs/judge-hooks-design.md §5), the
-   * one called `title` or, null, several: `count` with them on beside those
-   * that are, `kept` set aside for them.
+   * Of the reminders a 红包 offers them (docs/judge-hooks-design.md §5), those
+   * listed under it: `count` with them on beside those that are, `kept` set
+   * aside for them; with too few, how many of theirs do and are `missing`.
    */
-  remind: (title: string | null, count: number, kept: number) => {
-    const each = `${formatCount(count)} 条提醒，每条用 1 条微通知${kept ? `，已预留 ${formatCount(kept)} 条` : ""}。`;
-    return title === null
-      ? `打开这些提醒，到时间会私信你。打开以后一共 ${each}`
-      : count > 1
-        ? `打开“${title}”的提醒，到时间会私信你。连它一共 ${each}`
-        : `打开“${title}”的提醒，到时间会私信你，用 1 条。`;
-  },
+  remind: (
+    count: number,
+    kept: number,
+    short: { free: number; missing: number } | null,
+  ) =>
+    `到时间私信你，每条提醒用 1 条微通知。${
+      kept || short
+        ? `打开后共 ${formatCount(count)} 条提醒，${[
+            kept && `已预留 ${formatCount(kept)} 条`,
+            short?.free && `你有 ${formatCount(short.free)} 条可用`,
+            short && `还差 ${formatCount(short.missing)} 条`,
+          ]
+            .filter(Boolean)
+            .join("，")}。`
+        : ""
+    }`,
 };
 
 export const noticeKeys = {
@@ -389,7 +397,7 @@ export function useRemindForPage() {
     if (!user) return notReminded("login");
     let failed = false;
     let last: { need: number; missing: number; usable: number } | null = null;
-    let title: string | null = null;
+    let list: { title: string; at: number }[] = [];
     try {
       for (;;) {
         let view: RemindersView | null = null;
@@ -419,16 +427,17 @@ export function useRemindForPage() {
         const kept: number = next?.reserved ?? need - (last?.missing ?? 1);
         const usable: number = next ? kept + next.fit : (last?.usable ?? need);
         last = { need, missing: need - kept, usable };
-        if (view && keys.length === 1)
-          title =
-            view.reminders.find((one) => one.key === keys[0])?.title ?? null;
+        if (view)
+          list = view.reminders
+            .filter((one) => !one.on && keys.includes(one.key))
+            .map(({ title, at }) => ({ title, at }));
         const agreed = await askJudgeNotices(store, {
           activityId,
           need,
           usable,
           missing: Math.max(0, need - usable),
           kept,
-          reminder: { keys, title },
+          reminder: { keys, list },
           ...(failed && { error: watchWords.failed }),
         });
         failed = false;

@@ -99,9 +99,12 @@ function ReservedName({ for: what, title }: MiniPool["reserved"][number]) {
 /** 微通知 (§3.1): how many, and each thing some are set aside for. */
 function Pool({
   pool,
+  reminders,
   onChanged,
 }: {
   pool: MiniPool;
+  /** Those turned on, each told with one set aside for its 红包. */
+  reminders: MyReminder[];
   /** Read again, what was just set aside counted in. */
   onChanged: () => Promise<unknown>;
 }) {
@@ -120,6 +123,10 @@ function Pool({
       : []),
     ...(pool.reserved ?? []),
   ];
+  const remindersOf = (what: MiniReservedFor) =>
+    what.kind === "judge"
+      ? reminders.filter((one) => one.activityId === what.id).length
+      : 0;
   // Until the counts here have it too.
   const [adding, setAdding] = useState(false);
   const busy = release.isPending || adding;
@@ -243,6 +250,12 @@ function Pool({
                       </RevealInline>
                     </span>
                   </div>
+                  <Reveal show={remindersOf(item.for) > 0}>
+                    <p className="pb-1 text-xs text-ink-3">
+                      下面打开的 {formatCount(remindersOf(item.for))}{" "}
+                      条提醒也用这些微通知，取消预留会一起关掉提醒。
+                    </p>
+                  </Reveal>
                   {item.for.kind === "square" && watch && (
                     // Why 再加 1 条 is not there.
                     <Reveal show={kept >= MINI_SQUARE_MAX}>
@@ -311,7 +324,7 @@ function Reminders({ list }: { list: MyReminder[] }) {
     <PageSection
       id="reminders"
       title="打开的提醒"
-      description="你在附带网页里打开的，到时间私信你，每条用 1 条微通知。"
+      description="你在附带网页里打开的，到时间私信你，每条用 1 条为这个红包预留的微通知。"
     >
       <Panel className="grid gap-4 p-5">
         {shown.map((one) => {
@@ -399,7 +412,13 @@ function Notifications({
           本站还没有你的隐私邮箱，在网站上用 LINUX DO 登录一次就有了。
         </Callout>
       )}
-      {view.mini && <Pool pool={view.mini} onChanged={onChanged} />}
+      {view.mini && (
+        <Pool
+          pool={view.mini}
+          reminders={view.reminders}
+          onChanged={onChanged}
+        />
+      )}
       {view.mini && <Reminders list={view.reminders} />}
       {view.availability !== "owner" &&
         NOTICE_GROUPS.filter((group) => shown(group.id)).map((group) => (

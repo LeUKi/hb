@@ -20,7 +20,7 @@ const failed = (failure: unknown) =>
 const usageLine = ({ pushes, hongbao }: JudgeBackend) =>
   [
     hongbao > 0 ? `${hongbao} 个进行中的红包在用` : "现在没有红包在用",
-    pushes ? "会推送事件" : "",
+    pushes ? "会把结果推送过来" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -78,7 +78,7 @@ export function JudgeBackendsSection({
                   {site.keysReplacedAt !== undefined && (
                     <span className="text-xs text-warning">
                       它的公钥 {fullTime(site.keysReplacedAt)}{" "}
-                      全部换过。不是你换的，就先停用它。
+                      全部换过。红包站靠公钥认出结果是不是它推送的；不是你换的，可能有人在冒充它，先停用它。
                     </span>
                   )}
                   {site.stopped && (
@@ -111,14 +111,7 @@ export function JudgeBackendsSection({
         busy={write.isPending}
         title={lifting ? "恢复这个后端？" : "停用这个后端？"}
         text={
-          <>
-            <span className="font-mono break-all text-ink">{last?.origin}</span>
-            <span className="mt-1 block">
-              {lifting
-                ? "恢复后，这个判定器又能连它，它推送的事件也会处理。停用时推送过来的没有收下，要它再推送一次。"
-                : "停用后，用这个判定器的红包都连不上它，它推送的事件也不再处理，新的红包不能开放。正在进行的红包照常能提交，定时更新也照常。你随时能恢复。"}
-            </span>
-          </>
+          <span className="font-mono break-all text-ink">{last?.origin}</span>
         }
         error={error}
         actions={
@@ -144,7 +137,54 @@ export function JudgeBackendsSection({
             </Button>
           </>
         }
-      />
+      >
+        {lifting ? (
+          <BackendLifted who="这个判定器" />
+        ) : (
+          <BackendStops
+            who="用这个判定器的红包"
+            going={last?.hongbao ?? 0}
+            back="你随时能恢复。"
+          />
+        )}
+      </ConfirmDialog>
     </>
+  );
+}
+
+/** What 停用后端 comes to, its author's or the 站长's (`who` it is for). */
+export function BackendStops({
+  who,
+  going,
+  back,
+}: {
+  who: string;
+  /** 红包 still going that use it. */
+  going: number;
+  back: string;
+}) {
+  return (
+    <ul className="grid list-disc gap-1.5 pl-5 text-sm text-ink-2">
+      <li>
+        停用后，{who}都连不上它，它推送的结果也不收；用到它的红包不能再开放。
+      </li>
+      {going > 0 && (
+        <li>
+          正在进行的 {going}{" "}
+          个红包不会结束。判定时要问它的会连不上；判定器没处理这种情况就算出错，提交连着
+          5 次或定时更新 1 次，这个红包就暂停领取，恢复后端也不会接着开。
+        </li>
+      )}
+      <li>{back}</li>
+    </ul>
+  );
+}
+
+export function BackendLifted({ who }: { who: string }) {
+  return (
+    <p className="text-sm text-ink-2">
+      恢复后，{who}
+      又能连它，它推送的结果也会收。停用时推送过来的没有收下，要它再推送一次。
+    </p>
   );
 }

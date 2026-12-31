@@ -30,6 +30,7 @@ import { MorphLabel, RollingText } from "../ui/morph-label";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { type BoardActivity, stateTitle, useJudgeBoard } from "./judge-board";
+import { TypedInput } from "./typed-input";
 import { useHongbaoPageData } from "./use-hongbao-data";
 
 /** On the page; the rest are in the dialog (05 §3). */
@@ -226,9 +227,7 @@ export function JudgmentRow({
             <p className="text-sm text-ink-2">{notes[item.note]}</p>
           )}
           {item.input && (
-            <p className="font-mono text-xs break-all whitespace-pre-wrap text-ink-3">
-              {item.input}
-            </p>
+            <TypedInput text={item.input} className="text-xs text-ink-3" />
           )}
           {item.fetches && item.fetches.length > 0 && (
             <FetchAnswers answers={item.fetches} />

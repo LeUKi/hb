@@ -1186,8 +1186,8 @@ test.describe("网站管理 · 判定器", () => {
     await expect(page).toHaveURL(/part=backends/);
     const used = page.getByRole("region", { name: "正在用的后端" });
     await expect(used.getByRole("listitem")).toHaveText([
-      /https:\/\/game\.example\.com3 个红包 · 矿洞夺宝、抢地盘 等 4 个判定器 · 会推送事件/,
-      /https:\/\/quiz\.example\.com1 个红包 · 答题它的公钥 .+ 全部换过，可能换了主人。停用/,
+      /https:\/\/game\.example\.com3 个红包 · 矿洞夺宝、抢地盘 等 4 个判定器 · 会把结果推送过来/,
+      /https:\/\/quiz\.example\.com1 个红包 · 答题它的公钥 .+ 全部换过，可能换了主人，或者有人在冒充它。停用/,
     ]);
     await shot(page, "admin-backends");
     await used
@@ -1201,9 +1201,23 @@ test.describe("网站管理 · 判定器", () => {
     expect(sent).toEqual([]);
     await dialog.getByRole("textbox", { name: "原因" }).fill("乱改结果");
     await shot(page, "admin-backends-stop");
+    const too = dialog.getByRole("switch", {
+      name: "把用到它的 3 个红包也停用",
+    });
+    await expect(too).not.toBeChecked();
+    await expect(dialog).toContainText("正在进行的 3 个红包不会结束。");
+    // For good: said once it is on, and on the button.
+    const forGood = dialog.getByText("停用后不能恢复，恢复后端也不行。");
+    await expect(forGood).toHaveCount(0);
+    await too.click();
+    await expect(forGood).toBeVisible();
     await expect(
-      dialog.getByRole("switch", { name: "把用到它的 3 个红包也停用" }),
-    ).not.toBeChecked();
+      dialog.getByRole("button", { name: "停用后端和 3 个红包" }),
+    ).toBeVisible();
+    await page.waitForTimeout(400);
+    await shot(page, "admin-backends-stop-all");
+    await too.click();
+    await expect(forGood).toHaveCount(0);
     await dialog.getByRole("button", { name: "停用", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(sent.pop()).toEqual({

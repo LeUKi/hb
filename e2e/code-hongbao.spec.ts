@@ -1311,7 +1311,7 @@ test.describe("代码判定红包", () => {
     await expect(page.locator("[data-hb-part=result]")).toContainText("LDC");
     // Not the judge's last words, which were about going on.
     await expect(
-      page.getByText("红包结束时按待结算的金额发给你。"),
+      page.getByText("这是红包结束时你的待结算金额。"),
     ).toBeVisible();
     await expect(page.getByText("判定器的回复：抽到一张")).toHaveCount(0);
   });
@@ -2191,7 +2191,7 @@ test.describe("代码判定红包", () => {
     await expect(dialog.getByText("https://api.example.com/hb/")).toBeVisible();
     await expect(dialog.getByText("不联网", { exact: true })).toHaveCount(0);
     await expect(dialog).toContainText(
-      "判定时，判定器会访问这些网址，可能把你的数字 ID、用户名、昵称、头像、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。",
+      "判定时，可能把你的数字 ID、用户名、昵称、头像、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们也可能变，本站没法核对。",
     );
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
@@ -2217,10 +2217,10 @@ test.describe("代码判定红包", () => {
     const dialog = page.getByRole("dialog", { name: "判定器" });
     const sites = dialog.getByRole("listitem");
     await expect(sites).toHaveText([
-      "https://game.example.com · 会推送结果到这个红包",
+      "https://game.example.com · 会把结果推送过来",
     ]);
     await expect(dialog).toContainText(
-      "判定器不访问别的网站，不会把你的输入发出去；它按这个网站推送的内容判定，本站没法核对推送的内容对不对。",
+      "判定器按这个网站推送过来的结果判定，本站没法核对对不对。判定器自己不访问别的网站，不会把你的输入发出去。",
     );
     await shot(page, "code-backend");
     await page.keyboard.press("Escape");
@@ -2232,9 +2232,11 @@ test.describe("代码判定红包", () => {
     await openApp(page, path);
     await page.locator("#code-entry").click();
     await expect(sites).toHaveText([
-      "https://game.example.com/ · 会推送结果到这个红包",
+      "https://game.example.com · 判定时会访问，也会把结果推送过来",
     ]);
-    await expect(dialog).toContainText("推送来的结果也一样。");
+    await expect(dialog).toContainText(
+      "判定结果取决于这些网站的回复和推送过来的结果；红包开放后它们也可能变，本站没法核对。",
+    );
     await shot(page, "code-backend-asks");
   });
 
@@ -5209,11 +5211,11 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     ).toEqual({ filled: false, reason: "no_input" });
     await seal.first().click();
     await expect(page.locator(gameFrame)).toBeFocused();
-    await expect(shown(page, "点「开」，在网页里玩")).toBeVisible();
+    await expect(shown(page, "在附带网页里玩")).toBeVisible();
     await shot(page, "page-only-open");
     // Joined through it: still nothing to type here.
     await frame?.evaluate(() => (window as unknown as GameWindow).hb.join());
-    await expect(shown(page, "点「开」，在网页里玩")).toBeVisible();
+    await expect(shown(page, "在附带网页里玩")).toBeVisible();
     // The keys are the page's while it has them.
     await page.getByRole("button", { name: `红包「${title}」` }).click();
     await expect(omniboxInput(page)).toBeFocused();
@@ -5246,10 +5248,13 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     await expect(
       page.frameLocator(gameFrame).getByRole("heading", { name: "猜数字" }),
     ).toBeVisible();
-    const silent = page.getByRole("status").filter({ hasText: "网页没有反应" });
+    const silent = page
+      .getByRole("status")
+      .filter({ hasText: "这个网页没有反应" });
     await page.waitForTimeout(5_000);
     await expect(silent).toHaveCount(0);
     await expect(silent).toBeVisible({ timeout: 10_000 });
+    await expect(shown(page, "附带网页没有反应，先刷新它")).toBeVisible();
     await page.waitForTimeout(500);
     await shot(page, "page-silent");
     await page
@@ -5265,6 +5270,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
       (window as unknown as { start(): void }).start();
     });
     await expect(silent).toHaveCount(0);
+    await expect(shown(page, "在附带网页里玩")).toBeVisible();
   });
 
   // multi-prize §4.4: a page that redraws from hb.myView() as soon as its

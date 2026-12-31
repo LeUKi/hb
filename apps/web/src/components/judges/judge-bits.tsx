@@ -130,7 +130,7 @@ export function JudgeTags({ judge }: { judge: SquareJudge }) {
       {judge.network && (
         <Squircle radius={radius.tag}>
           <TagHint
-            hint="会把领的人提交的内容发到别的服务器，或者按别的服务器推送的结果判定，由对方决定发不发、发多少。"
+            hint="会把领的人提交的内容发到别的网站，或者按别的网站推送过来的结果判定，由对方决定发不发、发多少。"
             className={cn(tagClass, "bg-warning-soft text-warning")}
           >
             联网

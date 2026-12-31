@@ -520,7 +520,7 @@ test.describe("判定器广场", () => {
     await expect(
       online.getByRole("button", { name: "联网" }),
     ).toHaveAccessibleDescription(
-      "会把领的人提交的内容发到别的服务器，或者按别的服务器推送的结果判定，由对方决定发不发、发多少。",
+      "会把领的人提交的内容发到别的网站，或者按别的网站推送过来的结果判定，由对方决定发不发、发多少。",
     );
     await page.getByRole("button", { name: "用得最多" }).click();
     await expect.poll(() => asked.lists.at(-1)).toContain("sort=used");
@@ -1018,10 +1018,10 @@ test.describe("判定器广场", () => {
     const rows = section.getByRole("listitem");
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText(
-      "2 个进行中的红包在用 · 会推送事件",
+      "2 个进行中的红包在用 · 会把结果推送过来",
     );
     await expect(rows.first()).toContainText(
-      "全部换过。不是你换的，就先停用它。",
+      "不是你换的，可能有人在冒充它，先停用它。",
     );
     await expect(rows.last()).toContainText("现在没有红包在用");
     await expect(rows.last()).not.toContainText("公钥");
@@ -1032,6 +1032,9 @@ test.describe("判定器广场", () => {
     await rows.first().getByRole("button", { name: /^停用/ }).click();
     const stop = page.getByRole("dialog", { name: "停用这个后端？" });
     await expect(stop).toContainText("https://game.example.com");
+    await expect(stop).toContainText("正在进行的 2 个红包不会结束。");
+    await expect(stop).toContainText("你随时能恢复。");
+    await shot(page, "judge-backends-stop");
     await stop.getByRole("button", { name: "停用", exact: true }).click();
     await expect(stop).toHaveCount(0);
     await expect(rows.first()).toContainText("已停用");
@@ -1675,10 +1678,10 @@ test.describe("判定器广场", () => {
     await online.getByRole("button", { name: "用这个" }).click();
     const ask = page.getByRole("dialog", { name: "这个判定器会联网" });
     await expect(ask).toContainText(
-      "它会把领的人提交的内容发到 https://api.example.com/hb/。那不是本站，也不是你的服务器。",
+      "它会把领的人提交的内容发到 https://api.example.com/hb/。那不是本站，也不是你的网站。",
     );
     await expect(ask).toContainText(
-      "判定结果由对方的服务器决定，对方随时能改，可能让奖池被领走，或者谁都领不到。",
+      "判定结果由对方的网站决定，对方随时能改，可能让奖池被领走，或者谁都领不到。",
     );
     await expect(ask).toContainText("只在你信任 @maker 时使用。");
     await ask.getByRole("button", { name: "返回" }).click();
@@ -1726,10 +1729,10 @@ test.describe("判定器广场", () => {
       has: page.getByRole("heading", { name: "联网", exact: true }),
     });
     await expect(section.getByRole("listitem")).toHaveText([
-      "https://game.example.com · 会推送结果到红包",
+      "https://game.example.com · 会把结果推送过来",
     ]);
     await expect(section).toContainText(
-      "判定器按这个网站推送的结果判定，由对方的服务器决定发不发、发多少，对方随时能改。",
+      "判定器按这个网站推送过来的结果判定，由对方决定发不发、发多少，对方随时能改。",
     );
     await shot(page, "judge-backend-page");
     await page
@@ -1738,7 +1741,7 @@ test.describe("判定器广场", () => {
       .click();
     const ask = page.getByRole("dialog", { name: "这个判定器会联网" });
     await expect(ask).toContainText(
-      "它会按 https://game.example.com 推送的结果判定。那不是本站，也不是你的服务器。",
+      "它会按 https://game.example.com 推送的结果判定。那不是本站，也不是你的网站。",
     );
     await shot(page, "judge-backend-ask");
     await ask.getByRole("button", { name: "我知道，继续用" }).click();

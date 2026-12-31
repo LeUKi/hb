@@ -1198,9 +1198,7 @@ export function MyResult({
           {/* The judge's last words were about going on: not at the end
               (docs/judge-protocol-additions.md §9). */}
           {mine.judge.atEnd && (
-            <p className="text-base text-ink">
-              红包结束时按待结算的金额发给你。
-            </p>
+            <p className="text-base text-ink">这是红包结束时你的待结算金额。</p>
           )}
           {mine.judge.message && !mine.judge.atEnd && (
             <p className="text-base text-ink">

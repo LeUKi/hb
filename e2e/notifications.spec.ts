@@ -742,6 +742,12 @@ test("打开的提醒：写着哪个红包、什么时候发；关掉后还在�
     /^(\d+年)?\d+月\d+日 \d\d:\d\d · 矿洞夺宝$/,
   );
   await expect(list.getByRole("link", { name: "矿洞夺宝" })).toHaveCount(2);
+  // Those set aside are theirs too: 取消预留 takes them along.
+  await expect(
+    page.getByText(
+      "下面打开的 2 条提醒也用这些微通知，取消预留会一起关掉提醒。",
+    ),
+  ).toBeVisible();
   await shot(page, "reminders");
 
   await energy.click();

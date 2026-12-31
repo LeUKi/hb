@@ -44,7 +44,13 @@ const gameUrl = "https://game.example.com/play";
 const joined = (): Partial<State> => ({
   standing: { pending: "0.00", settled: false, view: null, link: null },
   judgments: [
-    { attempt: 1, at: minutesAgo(5), input: "左", message: "记下了" },
+    {
+      attempt: 1,
+      at: minutesAgo(5),
+      input: "左",
+      message: "记下了",
+      moved: { added: "0.00", pending: "0.00", settled: false },
+    },
   ],
 });
 const minutesAgo = (minutes: number) =>
@@ -368,6 +374,9 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
 const record = (page: Page) =>
   page.locator(".glass-pop").getByRole("region", { name: "我的记录" });
 
+/** 我的记录 on the page: there once their part is read. */
+const onPage = (page: Page) => page.locator("[data-hb-part=my-judgments]");
+
 /** Opens the 指令框 in this 红包 and submits. */
 async function submit(page: Page, input: string) {
   if (!(await omniboxInput(page).isVisible()))
@@ -669,7 +678,7 @@ test.describe("判定器微通知", () => {
     wakeIn(20);
     await openApp(page, path);
     const watch = page.locator("[data-hb-part=judge-watch]");
-    await expect(page.locator("[data-hb-part=standing]")).toBeVisible();
+    await expect(onPage(page)).toContainText("记下了");
     wakeIn(300);
     await pass(21);
     const before = state.reads;
@@ -847,10 +856,12 @@ test.describe("判定器微通知", () => {
     await expect.poll(() => game.me()).toMatchObject({ pending: "0.00" });
     expect(await game.reminders()).toEqual([early, lastDay]);
 
-    const dialog = page.getByRole("dialog", { name: "预留 1 条微通知" });
+    const dialog = page.getByRole("dialog", {
+      name: "打开提醒，预留 1 条微通知",
+    });
     const closed = game.remind("last");
     await expect(dialog).toContainText(
-      "打开“最后一天”的提醒，到时间会私信你，用 1 条。",
+      "到时间私信你，每条提醒用 1 条微通知。最后一天",
     );
     await expect(dialog).toContainText("你有 1 条可用。");
     await page.waitForTimeout(400);
@@ -872,9 +883,11 @@ test.describe("判定器微通知", () => {
 
     // One more takes one more, and none is left: on as soon as it is there.
     const filling = game.remind("early");
-    const short = page.getByRole("dialog", { name: "还差 1 条微通知" });
+    const short = page.getByRole("dialog", {
+      name: "打开提醒，还差 1 条微通知",
+    });
     await expect(short).toContainText(
-      "打开“体力回满”的提醒，到时间会私信你。连它一共 2 条提醒，每条用 1 条微通知，已预留 1 条。",
+      "到时间私信你，每条提醒用 1 条微通知。打开后共 2 条提醒，已预留 1 条，还差 1 条。体力回满",
     );
     await expect(short).toContainText("加够以后，这里会自动预留，打开提醒。");
     await expect(
@@ -905,11 +918,15 @@ test.describe("判定器微通知", () => {
     });
     state.reserved = 0;
     state.free = 3;
-    const both = page.getByRole("dialog", { name: "预留 2 条微通知" });
+    const both = page.getByRole("dialog", {
+      name: "打开提醒，预留 2 条微通知",
+    });
     const several = game.remind(["early", "last", "gone"]);
-    await expect(both).toContainText(
-      "打开这些提醒，到时间会私信你。打开以后一共 2 条提醒，每条用 1 条微通知。",
-    );
+    await expect(both).toContainText("每条提醒用 1 条微通知。");
+    await expect(both.getByRole("listitem")).toHaveText([
+      /^体力回满/,
+      /^最后一天/,
+    ]);
     await page.waitForTimeout(400);
     await shot(page, "remind-several");
     await both.getByRole("button", { name: "预留 2 条并打开" }).click();
@@ -918,7 +935,7 @@ test.describe("判定器微通知", () => {
     expect(state.reserved).toBe(2);
   });
 
-  test("判定器给自己定的时间：红包页写“你的下次更新”，附带网页从 hb.me() 拿到", async ({
+  test("判定器给自己定的时间：红包页写“你的记录下次更新”，附带网页从 hb.me() 拿到", async ({
     page,
   }) => {
     const at = Date.now() + 2 * 3_600_000;
@@ -940,13 +957,15 @@ test.describe("判定器微通知", () => {
         ],
       });
     const own = page.locator("[data-hb-part=own-next]");
-    await expect(own).toContainText(/你的下次更新 .+ · 还有 0[12]:\d\d:\d\d/);
+    await expect(own).toContainText(
+      /你的记录下次更新 .+ · 还有 0[12]:\d\d:\d\d/,
+    );
     await expect(page.getByText(none)).toHaveCount(0);
     await page.waitForTimeout(1200);
     await shot(page, "own-next");
   });
 
-  test("你的下次更新到了说正在更新，过后自己读一次，换成再下一次", async ({
+  test("你的记录下次更新到了说正在更新，过后自己读一次，换成再下一次", async ({
     page,
   }) => {
     await page.clock.install();
@@ -957,7 +976,7 @@ test.describe("判定器微通知", () => {
     if (state.standing) state.standing = { ...state.standing, timers };
     await openApp(page, path);
     const own = page.locator("[data-hb-part=own-next]");
-    await expect(own).toContainText(/你的下次更新 .+ · 还有 00:/);
+    await expect(own).toContainText(/你的记录下次更新 .+ · 还有 00:/);
     await page.clock.fastForward(60_000);
     await expect(own).toContainText("时间到了，正在更新…");
     if (state.standing)
@@ -966,7 +985,7 @@ test.describe("判定器微通知", () => {
         timers: [{ key: "energy", at: Date.now() + 3 * 3_600_000 }],
       };
     await page.clock.fastForward(70_000);
-    await expect(own).toContainText(/你的下次更新 .+ · 还有 02:/);
+    await expect(own).toContainText(/你的记录下次更新 .+ · 还有 02:/);
   });
 
   test("附带网页要预留，条数还在读：弹窗先出来，这时点了不算；点网页那一半不关，动一下；Esc 是先不要", async ({
@@ -1050,7 +1069,7 @@ test.describe("判定器微通知", () => {
     await expect(page.getByText(/预留/)).toHaveCount(0);
     Object.assign(state, joined());
     await openApp(page, path);
-    await expect(page.locator("[data-hb-part=standing]")).toBeVisible();
+    await expect(onPage(page)).toContainText("记下了");
     await expect(page.getByText(/预留/)).toHaveCount(0);
   });
 
@@ -1303,8 +1322,9 @@ test.describe("定时更新", () => {
     await submit(page, "2A");
     await expect(record(page)).toContainText("记下了：2A");
     await page.keyboard.press("Escape");
-    await expect(own).toContainText("待结算 0.00 LDC");
     await expect(own).not.toContainText("掉了一条命");
+    // Nothing of theirs yet: no 待结算 0.00.
+    await expect(own).not.toContainText("待结算");
   });
 
   test("附带网页开着：到点以后让它先演，红包页晚几秒才说结果", async ({
@@ -1372,7 +1392,7 @@ test.describe("定时更新", () => {
     };
     await openGame(page);
     const own = page.locator("[data-hb-part=standing]");
-    await expect(own).toContainText("0.00");
+    await expect(onPage(page)).toContainText("记下了");
     await expect(page.locator("[data-hb-part=judge-board]")).toContainText(
       "正在更新",
       { timeout: 20_000 },
@@ -1500,7 +1520,7 @@ test.describe("定时更新", () => {
     };
     await openGame(page);
     const own = page.locator("[data-hb-part=standing]");
-    await expect(own).toBeVisible();
+    await expect(onPage(page)).toContainText("记下了");
     await page.waitForTimeout(Math.max(0, wakeAt - Date.now()) + 500);
     if (state.standing)
       state.standing = { ...state.standing, said: "暂停时改过" };
@@ -1593,7 +1613,7 @@ test.describe("定时更新", () => {
     await expect(omniboxInput(page)).toBeHidden();
   });
 
-  test("提前结束以后，红包状态标明是结束前的；判定器自己结束的照旧", async ({
+  test("提前结束以后，红包状态标明是最后的；判定器自己结束的照旧", async ({
     page,
   }) => {
     const state = await mockWakeHongbao(page, joined());
@@ -1610,7 +1630,7 @@ test.describe("定时更新", () => {
     await expect(board.getByRole("heading")).toHaveText("红包状态");
     state.ended = "manual";
     await openApp(page, path);
-    await expect(board.getByRole("heading")).toHaveText("结束前的状态");
+    await expect(board.getByRole("heading")).toHaveText("最后的状态");
     await expect(board).toContainText("第 2/4 回合");
     state.ended = "judge";
     state.judge = { ...state.judge, endedByCode: true };

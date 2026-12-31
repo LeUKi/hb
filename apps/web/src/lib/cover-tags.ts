@@ -40,6 +40,10 @@ function scopeHint(scope: PublicClaimScope, verb: "领" | "报名") {
   return `只有 ${names} 能${verb}。`;
 }
 
+/** An address as it is shown: a whole site's without its last “/”. */
+export const siteLabel = (address: string) =>
+  address.replace(/^(https?:\/\/[^/?#]+)\/$/, "$1");
+
 /**
  * Each site a 代码判定红包 has to do with (联网): the addresses its code asks,
  * and the one whose 事件 it takes (docs/judge-hooks-design.md §3), once when
@@ -54,18 +58,33 @@ export function onlineSites({
 }) {
   const sites = network.map((address) => ({
     address,
+    asked: true,
     pushes: address === `${backend}/`,
   }));
   return backend === undefined || sites.some(({ pushes }) => pushes)
     ? sites
-    : [...sites, { address: backend, pushes: true }];
+    : [...sites, { address: backend, asked: false, pushes: true }];
 }
+
+/** What each of those does, in words, where one of them pushes. */
+export const siteDoes = ({
+  asked,
+  pushes,
+}: {
+  asked: boolean;
+  pushes: boolean;
+}) =>
+  !pushes
+    ? "判定时会访问"
+    : asked
+      ? "判定时会访问，也会把结果推送过来"
+      : "会把结果推送过来";
 
 function onlineHint(judge: { network?: string[]; backend?: string }) {
   const site = judge.backend && new URL(judge.backend).hostname;
   if (!judge.network)
-    return `判定器按 ${site} 推送到这个红包的结果判定，本站没法核对推送的内容对不对。`;
-  return `判定时，判定器会访问这些网址：${judge.network.join("、")}。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。${site ? `${site} 还会推送结果到这个红包，也一样没法核对。` : ""}`;
+    return `${site} 会把结果推送过来，判定器按它判定，本站没法核对对不对。`;
+  return `判定时，判定器会访问这些网址：${judge.network.map(siteLabel).join("、")}。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。${site ? `${site} 还会把结果推送过来，本站也没法核对。` : ""}`;
 }
 
 export function coverTags(activity: HongbaoActivity) {
