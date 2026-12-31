@@ -1212,7 +1212,7 @@ test.describe("发红包", () => {
     await expect(page.locator("#ai")).toHaveCount(1);
   });
 
-  test("做一个玩法：八种做法接着读哪里，一段给 AI 的说明，详细文档都能到", async ({
+  test("做一个玩法：九种做法接着读哪里，一段给 AI 的说明，详细文档都能到", async ({
     page,
   }) => {
     await mockSession(page, viewer);
@@ -1225,7 +1225,7 @@ test.describe("发红包", () => {
     const list = page.locator("section", {
       has: page.getByRole("heading", { name: "选一种做法" }),
     });
-    await expect(list.getByRole("listitem")).toHaveCount(8);
+    await expect(list.getByRole("listitem")).toHaveCount(9);
     await expect(list.getByText(/跨天/)).toBeVisible();
     await expect(
       list.getByRole("link", { name: "附带网页 · 接入说明" }),

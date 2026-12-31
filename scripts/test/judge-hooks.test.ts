@@ -1317,6 +1317,12 @@ describe("npm run page with hooks", () => {
       // 加注: they keep it longer.
       const raised = await ask("/api/raise", { who: "小李", amount: 1000 });
       expect(raised.line).toContain("小李 加注，多拿一会儿");
+      // 红包信息, as the game's own server reads it.
+      expect(await ask("/api/hongbao/test")).toMatchObject({
+        status: "active",
+        units: { raised: 1000 },
+        raises: [{ n: 1, username: "小李", units: 1000 }],
+      });
       expect((await of("/api/me", holder)).timers[0].at).toBeGreaterThan(
         first.wake.at,
       );
@@ -1464,6 +1470,11 @@ describe("npm run page with hooks", () => {
     };
     try {
       expect(page.events).toBe(`${page.hostUrl}/api/hongbao/test/events`);
+      // Its server reads the 红包 before anything: this one takes no 加注.
+      expect(await ask("/api/hongbao/test")).toMatchObject({
+        status: "active",
+        raises: null,
+      });
       const html = await (await fetch(page.hostUrl)).text();
       expect(html).toContain('"pageOnly":true');
       for (const who of ["小明", "小红"]) await ask("/api/join", { who });

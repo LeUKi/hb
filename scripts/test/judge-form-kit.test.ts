@@ -191,6 +191,30 @@ function firstWords(dir: string, ...args: string[]) {
 }
 
 describe("npm run page -- --form", () => {
+  it("starts from the simulate.json of a judge.js written with hooks", async () => {
+    const step = await start({
+      "judge.js": ROUNDS.replace(
+        /export function judge.*/,
+        "export function onUserJoin() { return {}; }",
+      ),
+      "simulate.json": {
+        now: NOW,
+        hongbao: { title: "猜一猜", total: 2000 },
+        params: SAMPLE,
+        steps: [{ hook: "onUserJoin", who: "小明" }],
+      },
+      "page/form.html": HTML,
+    });
+    try {
+      expect(step.from).toBe("simulate.json");
+      expect((await step.api("/api/form")).page).toMatchObject({
+        values: { level: "hard", max: 300 },
+      });
+    } finally {
+      await step.close();
+    }
+  });
+
   it("gives the page what hb.form() does on the site, and takes what hb.setParams() may set", async () => {
     const step = await start({
       "judge.js": ROUNDS,

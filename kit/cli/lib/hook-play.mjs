@@ -315,7 +315,7 @@ export async function openHookPlay({
       }),
     raise: (who, amount) => raiseNow([{ username: who, amount }]),
     /** Several at once, one onHongbaoRaise for them all, as within a minute. */
-    raises: (list) => raiseNow(list),
+    raiseAll: (list) => raiseNow(list),
     reserve: (who, count) => {
       const person = desk.personOf(who);
       return person && hears(person)

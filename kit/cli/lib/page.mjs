@@ -576,7 +576,7 @@ export async function startPage({
         else if (hook === "onUserSubmit")
           ({ line } = await game.submit(who, input, param, fetch));
         else if (hook === "onHongbaoRaise")
-          line = await game.raises(
+          line = await game.raiseAll(
             step.raises.map(({ username, amount }) => ({ username, amount })),
           );
         else

@@ -11,6 +11,8 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import {
   defaultCount,
+  HOOK_NAMES,
+  namesHooks,
   paramValues,
   TEST_DEFAULTS,
   unitFieldsOf,
@@ -32,7 +34,7 @@ import {
   proxyPage,
   servePage,
 } from "./serve.mjs";
-import { readSimulation } from "./simulation.mjs";
+import { readHookSimulation, readSimulation } from "./simulation.mjs";
 import { failureText } from "./words.mjs";
 
 const HOUR = 3_600_000;
@@ -45,8 +47,9 @@ const isObject = (value) =>
 /**
  * The 红包 being made and the params to start from: simulate.json's, else
  * tests.json's; `from` is the file they came from, null for the defaults.
+ * `hooks`: judge.js is written with them, and so is simulate.json.
  */
-async function sampleOf(root) {
+async function sampleOf(root, hooks) {
   const { now, hongbao } = TEST_DEFAULTS;
   let sample = {
     now,
@@ -55,9 +58,11 @@ async function sampleOf(root) {
     from: null,
   };
   if (existsSync(join(root, "simulate.json"))) {
-    const read = readSimulation(
-      await readText(join(root, "simulate.json"), "simulate.json"),
-    );
+    const text = await readText(join(root, "simulate.json"), "simulate.json");
+    // Which hooks it has is npm run simulate's to hold it to.
+    const read = hooks
+      ? readHookSimulation(text, HOOK_NAMES)
+      : readSimulation(text);
     if ("problem" in read) throw new KitError(read.problem);
     const { plan } = read;
     sample = { ...plan, from: "simulate.json" };
@@ -96,7 +101,7 @@ export async function startForm({
   print = console.log,
 }) {
   const code = await readJudge(root);
-  const sample = await sampleOf(root);
+  const sample = await sampleOf(root, namesHooks(code));
   const folder = join(root, "page");
   const [host, sdk] = await Promise.all([
     readFile(new URL("../page/form.html", import.meta.url), "utf8"),
