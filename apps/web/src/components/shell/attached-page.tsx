@@ -75,6 +75,7 @@ import { windowDialogsAtom } from "../../lib/store";
 import { liftedCard, whenLanded } from "../hongbao/card-flight";
 import { useOmniboxMode } from "../omnibox/state";
 import { Button } from "../ui/button";
+import { Reveal } from "../ui/reveal";
 import { radius, Squircle, SquirclePlate, SquircleTop } from "../ui/squircle";
 import {
   heldAtom,
@@ -559,61 +560,50 @@ function PageFrame({ url }: { url: string }) {
     return () => setSilent(false);
   }, [silent, setSilent]);
   return (
-    <>
-      {!ready && (
-        <div className="absolute inset-0 grid place-items-center text-ink-3">
-          <LoaderCircle
-            className="size-5 motion-safe:animate-spin"
-            aria-label="正在加载"
-          />
-        </div>
-      )}
-      <iframe
-        ref={frame}
-        data-attached-frame=""
-        title={`${host} 的网页`}
-        className={`absolute inset-0 size-full border-0 ${ready ? "bg-[#fff]" : ""}`}
-        src={url}
-        onLoad={() => setReady(true)}
-        referrerPolicy="no-referrer-when-downgrade"
-        allow={PAGE_FEATURES}
-        sandbox={PAGE_SANDBOX}
-      />
-      <Silent show={silent} onReload={() => setReload((count) => count + 1)} />
-    </>
+    <div className="absolute inset-0 flex flex-col">
+      <Reveal show={silent}>
+        <Silent onReload={() => setReload((count) => count + 1)} />
+      </Reveal>
+      <div className="relative min-h-0 flex-1">
+        {!ready && (
+          <div className="absolute inset-0 grid place-items-center text-ink-3">
+            <LoaderCircle
+              className="size-5 motion-safe:animate-spin"
+              aria-label="正在加载"
+            />
+          </div>
+        )}
+        <iframe
+          ref={frame}
+          data-attached-frame=""
+          title={`${host} 的网页`}
+          className={`absolute inset-0 size-full border-0 ${ready ? "bg-[#fff]" : ""}`}
+          src={url}
+          onLoad={() => setReady(true)}
+          referrerPolicy="no-referrer-when-downgrade"
+          allow={PAGE_FEATURES}
+          sandbox={PAGE_SANDBOX}
+        />
+      </div>
+    </div>
   );
 }
 
 /**
- * 这个网页没有反应, over the page's head: it may yet come (this goes by
- * itself then), or be one that says nothing to this page and works all the
- * same, so what is under it stays in reach.
+ * 这个网页没有反应, a line of its own between the title bar and the page: it
+ * may yet come (this goes by itself then), or be one that says nothing to
+ * this page and works all the same, so nothing of it is covered.
  */
-function Silent({ show, onReload }: { show: boolean; onReload: () => void }) {
-  const reduced = useReducedMotionPref();
+function Silent({ onReload }: { onReload: () => void }) {
   return (
-    <AnimatePresence>
-      {show && (
-        <motion.div
-          className="pointer-events-none absolute inset-x-0 top-0 grid justify-items-center p-4"
-          initial={{ opacity: 0, y: reduced ? 0 : -12 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: reduced ? 0 : -12 }}
-          transition={{ duration: 0.26, ease }}
-        >
-          <Squircle radius={radius.card}>
-            <div className="pointer-events-auto flex items-center gap-4 bg-raised py-3 pr-3 pl-5 raised">
-              <p role="status" className="text-base text-ink">
-                这个网页没有反应
-              </p>
-              <Button size="sm" variant="primary" onClick={onReload}>
-                刷新
-              </Button>
-            </div>
-          </Squircle>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div className="flex items-center justify-center gap-4 border-line border-b px-4 py-2.5">
+      <p role="status" className="text-base text-ink">
+        这个网页没有反应
+      </p>
+      <Button size="sm" variant="primary" onClick={onReload}>
+        刷新
+      </Button>
+    </div>
   );
 }
 

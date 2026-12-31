@@ -2220,7 +2220,7 @@ test.describe("代码判定红包", () => {
       "https://game.example.com · 会把结果推送过来",
     ]);
     await expect(dialog).toContainText(
-      "判定器按这个网站推送过来的结果判定，本站没法核对对不对。判定器自己不访问别的网站，不会把你的输入发出去。",
+      "判定器按这个网站推送过来的结果判定，本站没法核对结果对不对。判定器自己不访问别的网站，不会把你的输入发出去。",
     );
     await shot(page, "code-backend");
     await page.keyboard.press("Escape");

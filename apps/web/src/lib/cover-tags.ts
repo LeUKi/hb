@@ -83,7 +83,7 @@ export const siteDoes = ({
 function onlineHint(judge: { network?: string[]; backend?: string }) {
   const site = judge.backend && new URL(judge.backend).hostname;
   if (!judge.network)
-    return `${site} 会把结果推送过来，判定器按它判定，本站没法核对对不对。`;
+    return `${site} 会把结果推送过来，判定器按它判定，本站没法核对结果对不对。`;
   return `判定时，判定器会访问这些网址：${judge.network.map(siteLabel).join("、")}。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。${site ? `${site} 还会把结果推送过来，本站也没法核对。` : ""}`;
 }
 

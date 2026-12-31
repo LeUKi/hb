@@ -638,7 +638,7 @@ function CodeBody({
             <p className="text-sm text-ink">
               {judge.network
                 ? "判定时，可能把你的数字 ID、用户名、昵称、头像、等级和输入发给这些网站。"
-                : "判定器按这个网站推送过来的结果判定，本站没法核对对不对。"}
+                : "判定器按这个网站推送过来的结果判定，本站没法核对结果对不对。"}
             </p>
             <p className="text-xs text-ink-3">
               {judge.network
