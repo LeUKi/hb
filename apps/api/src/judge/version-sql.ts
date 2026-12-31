@@ -6,9 +6,18 @@ import { JUDGE_OLDEST_PROTOCOL } from "@hb/contracts";
 /** 红包 that count (§15.3): opened, and not stopped by the 站长. */
 export const COUNTED = `a.opened_at IS NOT NULL AND c.stopped_at IS NULL`;
 
+/**
+ * SQL: whether anyone besides the 站长 may open a 红包 with judge_versions
+ * row `v`, as it is written: with hooks, from the level that lets them (docs/
+ * judge-hooks-design.md §9). Until then the others go on with the one before.
+ */
+export const openToOthersSql = (v: string) =>
+  `(json_type(${v}.declarations, '$.hooks') IS NULL
+    OR (SELECT hooks_level FROM judge_settings WHERE id = 'global') >= 2)`;
+
 /** SQL: judge_versions row `v` passed on a protocol 红包 still open on. */
 const passedSql = (v: string) =>
-  `${v}.passed = 1 AND ${v}.protocol >= ${JUDGE_OLDEST_PROTOCOL}`;
+  `${v}.passed = 1 AND ${v}.protocol >= ${JUDGE_OLDEST_PROTOCOL} AND ${openToOthersSql(v)}`;
 
 /** SQL: judge_versions row `v` opened a 红包 that counts. */
 const openedSql = (v: string) =>

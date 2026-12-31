@@ -18,6 +18,7 @@ import { usableByOthers } from "./square";
 import {
   featureVersionSql,
   openedVersionSql,
+  openToOthersSql,
   pinnableVersionsSql,
   waitingVersionSql,
 } from "./version-sql";
@@ -176,7 +177,8 @@ async function featurableVersion(
     judge.author_id === adminId
       ? await env.DB.prepare(
           `SELECT 1 FROM judge_versions
-            WHERE judge_id = ? AND n = ? AND passed = 1 AND protocol >= ? AND withdrawn_at IS NULL`,
+            WHERE judge_id = ? AND n = ? AND passed = 1 AND protocol >= ? AND withdrawn_at IS NULL
+              AND ${openToOthersSql("judge_versions")}`,
         )
           .bind(judge.id, n, JUDGE_OLDEST_PROTOCOL)
           .first()
@@ -201,7 +203,7 @@ async function startingVersion(
   const row = await env.DB.prepare(
     `SELECT MAX(v.n) AS passed, MAX(CASE WHEN ${openedVersionSql("v")} THEN v.n END) AS opened
       FROM judge_versions v WHERE v.judge_id = ? AND v.passed = 1 AND v.protocol >= ?
-        AND v.withdrawn_at IS NULL`,
+        AND v.withdrawn_at IS NULL AND ${openToOthersSql("v")}`,
   )
     .bind(judge.id, JUDGE_OLDEST_PROTOCOL)
     .first<{ passed: number | null; opened: number | null }>();

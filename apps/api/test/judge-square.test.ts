@@ -655,6 +655,66 @@ describe("在更新 and 撤回 (§17)", () => {
     ).toMatchObject({ version: 2 });
   });
 
+  it("keeps others on the version before one written with 事件处理函数 until the 站长 lets them open those (judge-hooks §9)", async () => {
+    const judge = await shared();
+    await judgeSettings({ hooks_level: 3 });
+    const second = `export function onUserSubmit({ player }) { return { players: [{ id: player.id, message: "收到" }] }; } // ${crypto.randomUUID()}`;
+    const tests = JSON.stringify({
+      tests: [
+        {
+          name: "提交",
+          hook: "onUserSubmit",
+          who: "小明",
+          input: "你好",
+          expect: { player: { message: "收到" } },
+        },
+      ],
+    });
+    const deployed = await check(author, second, tests, { id: judge.id });
+    expect(deployed.body.check).toMatchObject({ passed: true });
+    const of = async () => {
+      const { publicN, updating } = await getMyJudge(
+        bindings,
+        author.id,
+        judge.id,
+      );
+      return { publicN, updating };
+    };
+    expect(await of()).toEqual({ publicN: 1, updating: 2 });
+    // Not one they wait for either, while it is nobody else's to open.
+    await judgeSettings({ hooks_level: 1 });
+    expect(await of()).toEqual({ publicN: 1, updating: null });
+    await judgeSettings({ hooks_level: 3 });
+    const draft = await createActivity(bindings, author.id, {
+      requestId: crypto.randomUUID(),
+      activity: coded(
+        {},
+        { code: second, tests, judgeId: judge.id, version: 2 },
+      ),
+    });
+    await openActivity(bindings, draft.id, author.id, draft.version);
+    await judgeSettings({ hooks_level: 1 });
+    expect(await of()).toEqual({ publicN: 1, updating: null });
+    await expect(borrow(judge.id, await sender(), 2)).rejects.toMatchObject({
+      code: "JUDGE_NOT_FOUND",
+    });
+    expect((await borrow(judge.id, await sender())).config.judge).toMatchObject(
+      { version: 1 },
+    );
+    // 精选 goes the same way, and back.
+    await env.DB.prepare(
+      "INSERT INTO judge_features (judge_id, n, position, created_by, created_at, updated_at) VALUES (?, 1, 0, ?, ?, ?)",
+    )
+      .bind(judge.id, admin.id, Date.now(), Date.now())
+      .run();
+    expect(await of()).toEqual({ publicN: 1, updating: null });
+    await judgeSettings({ hooks_level: 2 });
+    expect(await of()).toEqual({ publicN: 2, updating: null });
+    expect(
+      (await borrow(judge.id, await sender(), 2)).config.judge,
+    ).toMatchObject({ version: 2 });
+  });
+
   it("leaves 站长精选 on the version before while its author updates, and moves it on once the newest opened a 红包 (§23)", async () => {
     const judge = await shared();
     await env.DB.prepare(

@@ -27,6 +27,7 @@ import {
   featuredVersionSql,
   featureVersionSql,
   openedVersionSql,
+  openToOthersSql,
 } from "./version-sql";
 
 /** Cards a page of 大家做的. */
@@ -39,7 +40,7 @@ const PAGE_SIZE = 20;
  */
 const PUBLIC_N = (judge: string) => {
   const opened = (protocol: string) => `(SELECT MAX(v.n) FROM judge_versions v
-    WHERE v.judge_id = ${judge} AND v.passed = 1 ${protocol}
+    WHERE v.judge_id = ${judge} AND v.passed = 1 ${protocol} AND ${openToOthersSql("v")}
       AND EXISTS(SELECT 1 FROM activity_code c JOIN activities a ON a.id = c.activity_id
         WHERE c.judge_id = v.judge_id AND c.judge_version = v.n AND ${COUNTED}))`;
   return `COALESCE(${opened(`AND v.protocol >= ${JUDGE_OLDEST_PROTOCOL}`)}, ${opened("")})`;
@@ -54,7 +55,7 @@ const PUBLIC_N = (judge: string) => {
 const UPDATING_N = (judge: string) => `(SELECT CASE
   WHEN EXISTS(SELECT 1 FROM judge_features uf WHERE uf.judge_id = ${judge}) THEN NULL
   ELSE (SELECT MAX(uv.n) FROM judge_versions uv WHERE uv.judge_id = ${judge} AND uv.passed = 1
-    AND uv.protocol >= ${JUDGE_OLDEST_PROTOCOL} AND uv.withdrawn_at IS NULL
+    AND uv.protocol >= ${JUDGE_OLDEST_PROTOCOL} AND uv.withdrawn_at IS NULL AND ${openToOthersSql("uv")}
     AND uv.n > ${PUBLIC_N(judge)}) END)`;
 
 /**
@@ -586,7 +587,7 @@ export async function usableByOthers(
     await env.DB.prepare(
       `SELECT 1 FROM judge_versions v WHERE v.judge_id = ?1 AND v.n = ?2
         AND ((${openedVersionSql("v")})
-          OR (v.passed = 1 AND v.protocol >= ${JUDGE_OLDEST_PROTOCOL}
+          OR (v.passed = 1 AND v.protocol >= ${JUDGE_OLDEST_PROTOCOL} AND ${openToOthersSql("v")}
             AND v.n = ${featuredVersionSql("v.judge_id")}))`,
     )
       .bind(judgeId, n)
