@@ -44,6 +44,7 @@ import {
   digestPassword,
   encryptString,
 } from "../security/crypto";
+import { waitsForEnd } from "./ending";
 import type { BatchFacts } from "./judging";
 import { pausedByWakeSql } from "./pause";
 import type { FetchRecord } from "./session";
@@ -563,12 +564,14 @@ async function settlePage(
  * judged first; once nobody is left it is marked settled and what nobody
  * took goes back. Each person settles only while still unsettled, so a
  * page cut off or done twice pays nobody twice. A real-money 红包 waits
- * while new claims are paused. True once it is done (or has nothing to
- * do), false when there is more for the next call.
+ * while new claims are paused, one with onHongbaoEnd until that has run
+ * (ending.ts). True once it is done (or has nothing to do), false when there
+ * is more for the next call.
  */
 export async function settleEnded(env: ApiBindings, activityId: string) {
   for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
     if (!(await isSettling(env, activityId))) return true;
+    if (round === 0 && (await waitsForEnd(env, activityId))) return false;
     const activity = await findActivity(env, activityId);
     if (!activity) return true;
     const page =

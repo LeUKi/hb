@@ -256,18 +256,21 @@ function RowBody({
 /**
  * 停用 (07 §10), the one exception to a read-only 红包 tab, for a running
  * 代码判定红包: it stops claims and gives the rest back to its sender (a
- * 🐟额红包's; a 商户直发's shares nobody took are not sent).
+ * 🐟额红包's; a 商户直发's shares nobody took are not sent). `atEnd`: it is
+ * over, and only its 判定器's last run is given up.
  */
-function StopCode({ row }: { row: Row }) {
+function StopCode({ row, atEnd }: { row: Row; atEnd: boolean }) {
   const { csrfToken } = useIdentity();
   const stop = useStopCode(csrfToken ?? "");
   return (
     <StopButton
       title={`停用「${row.record.activity.title}」？`}
       text={
-        row.summary.funding === "balance"
-          ? "停用后不能再领，剩下的退回红包作者的🐟额。"
-          : "停用后不能再领，未领取的部分不再发放。"
+        atEnd
+          ? "红包已经结束，还在等判定器做最后的计算。停用后不再等，每个人按已经算出的金额发放。"
+          : row.summary.funding === "balance"
+            ? "停用后不能再领，剩下的退回红包作者的🐟额。"
+            : "停用后不能再领，未领取的部分不再发放。"
       }
       run={() => stop.mutateAsync(row.id)}
     />
@@ -703,9 +706,12 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
             名单
           </Button>
         )}
-        {code && running && more?.code && !more.code.stoppedAt && (
-          <StopCode row={row} />
-        )}
+        {code &&
+          (running || more?.code?.waitsForEnd) &&
+          more?.code &&
+          !more.code.stoppedAt && (
+            <StopCode row={row} atEnd={more.code.waitsForEnd === true} />
+          )}
         {more?.page && !more.page.stoppedAt && <StopPage row={row} />}
       </div>
     </div>

@@ -20,8 +20,9 @@ export const WAKE_RETRIES = 5;
  * `at`. `wait`: the 红包 takes no claims now (§2.3), looked at again in a
  * minute. `retry`: not the code's fault, or a timeout with tries left
  * (§2.4). `paused`: this failure paused the 红包. `failed`: what a backend
- * pushed came to nothing (docs/judge-hooks-design.md §6), and is not tried
- * again; whatever else is due goes on.
+ * pushed came to nothing (docs/judge-hooks-design.md §6), or the run at the
+ * end did (§8), and is not tried again; whatever else is due goes on.
+ * `later`: onHongbaoEnd asked to run again, at the time it is due now.
  */
 export type WakeOutcome =
   | { kind: "none" }
@@ -30,6 +31,7 @@ export type WakeOutcome =
   | { kind: "retry" }
   | { kind: "paused" }
   | { kind: "failed" }
+  | { kind: "later" }
   | { kind: "ran"; n: number; ended: boolean };
 
 /** Where a wake's own copy of the shared state is sealed, for the records. */
@@ -67,6 +69,22 @@ async function movedBy(env: ApiBindings, activityId: string, n: number) {
   return rows.results.map((row) => row.userId);
 }
 
+/** It is over, and nothing is left to run: everyone settles (结算中). */
+export async function settleAll(
+  env: ApiBindings,
+  activityId: string,
+  hooks: JudgeHooks,
+) {
+  try {
+    await refreshActivityLifecycle(env, activityId);
+  } catch {
+    // The end is written: the rest of 结算中 is the 5-minute sweep's too.
+    console.error("activity_wake_settle_failed", { activityId });
+  } finally {
+    hooks.ended?.();
+  }
+}
+
 /** Once written: its end, everyone's pages, then its 微通知 (§2.6, §4). */
 export async function told(
   env: ApiBindings,
@@ -74,15 +92,7 @@ export async function told(
   ran: { n: number; ended: boolean },
   hooks: JudgeHooks,
 ): Promise<WakeOutcome> {
-  if (ran.ended)
-    try {
-      await refreshActivityLifecycle(env, activityId);
-    } catch {
-      // The end is written: the rest of 结算中 is the 5-minute sweep's too.
-      console.error("activity_wake_settle_failed", { activityId });
-    } finally {
-      hooks.ended?.();
-    }
+  if (ran.ended) await settleAll(env, activityId, hooks);
   hooks.woke?.();
   const moved = await movedBy(env, activityId, ran.n).catch(() => []);
   if (moved.length > 0) hooks.moved?.(moved);

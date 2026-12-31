@@ -1556,6 +1556,9 @@ it("0049 keeps a 代码判定红包's code and its 用量 as they were, with no 
     notices: 0,
     params_shown: null,
     // 0103: 新写法 (judge-hooks §3, §6).
+    end_first_at: null,
+    end_next_at: null,
+    end_ran_at: null,
     hooks: null,
     run_bytes: 0,
     settling_run: null,
@@ -1662,6 +1665,9 @@ it("0051 keeps a third-protocol 判定器, its 红包, judgments and 用量 as t
       notices: 0,
       params_shown: null,
       // 0103: 新写法 (judge-hooks §3, §6).
+      end_first_at: null,
+      end_next_at: null,
+      end_ran_at: null,
       hooks: null,
       run_bytes: 0,
       settling_run: null,

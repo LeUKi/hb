@@ -2669,6 +2669,15 @@ export const activityCode = sqliteTable(
      * being paid, some at a time (§6): nothing else runs before they are.
      */
     settlingRun: integer("settling_run"),
+    /**
+     * onHongbaoEnd (§8), once its deadline passed or its sender ended it:
+     * when its run was first tried since nothing kept it from running, when it
+     * asked to run again, and when that was over (its answer written, or
+     * given up); from then everyone is settled.
+     */
+    endFirstAt: integer("end_first_at"),
+    endNextAt: integer("end_next_at"),
+    endRanAt: integer("end_ran_at"),
   },
   (table) => [
     // 判定器广场 (judge-square §8): the 红包 each 判定器 and version opened.

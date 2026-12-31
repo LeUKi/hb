@@ -295,14 +295,19 @@ export function judgePaused(
 /** 红包被站长停用. */
 export function hongbaoStopped(
   env: ApiBindings,
-  input: { activityId: string; title: string; refunds: boolean },
+  input: {
+    activityId: string;
+    title: string;
+    refunds: boolean;
+    atEnd: boolean;
+  },
 ): Notice {
   const name = nameOf(input.title);
   return {
     subject: subjectOf(`${name}被站长停用了`),
     body: bodyOf(
       [
-        `你的${name}被站长停用，不能再领了。${input.refunds ? "没发放的🐟会退回你的🐟额。" : ""}`,
+        `你的${name}被站长停用，${input.atEnd ? "结束时的计算不做了，每个人按已经算出的金额发放" : "不能再领了"}。${input.refunds ? "没发放的🐟会退回你的🐟额。" : ""}`,
       ],
       { label: "去看看", url: hongbaoUrl(env, input.activityId) },
       off(env),

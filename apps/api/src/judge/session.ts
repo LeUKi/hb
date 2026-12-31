@@ -7,6 +7,7 @@
 // It also times the judgment: the clock stops while a request is out, so
 // waiting buys no time to compute (deadline()).
 import {
+  HOOK_NETWORK,
   NETWORK_LIMITS,
   NETWORK_REASONS,
 } from "../../../../kit/runtime/index.mjs";
@@ -82,13 +83,20 @@ export class NetworkSession {
   private idleSince: number | null = null;
   private budget = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** 新写法: its own limits (HOOK_NETWORK), and when the last must be back. */
+  private hooks = false;
+  private lastBack = Number.POSITIVE_INFINITY;
   private onLate: ((late: Late) => void) | null = null;
 
   /**
    * The judgment's timer: late once `budgetMs` of it passed with no
-   * request out (what one without 联网 has), or `capMs` of it in all.
+   * request out (what one without 联网 has), or `capMs` of it in all. One
+   * written with `hooks` has some of it kept back from its requests: two
+   * that time out, and its code can still say what then.
    */
-  deadline(budgetMs: number, capMs: number) {
+  deadline(budgetMs: number, capMs: number, { hooks = false } = {}) {
+    this.hooks = hooks;
+    if (hooks) this.lastBack = Date.now() + capMs - HOOK_NETWORK.spareMs;
     this.budget = budgetMs;
     this.used = 0;
     let cap: ReturnType<typeof setTimeout> | undefined;
@@ -124,13 +132,20 @@ export class NetworkSession {
     this.idleSince = null;
   }
 
-  /** Before a request: its place, or why it may not go. */
-  begin(): { index: number } | { refused: string } {
+  /** Before a request: its place and its time, or why it may not go. */
+  begin(): { index: number; ms: number; hooks: boolean } | { refused: string } {
     if (!this.open) return { refused: NETWORK_REASONS.ended };
     if (this.begun >= NETWORK_LIMITS.requests)
       return { refused: NETWORK_REASONS.tooMany };
     if (this.flying++ === 0) this.pause();
-    return { index: this.begun++ };
+    return {
+      index: this.begun++,
+      ms: Math.max(
+        0,
+        Math.min(NETWORK_LIMITS.requestMs, this.lastBack - Date.now()),
+      ),
+      hooks: this.hooks,
+    };
   }
 
   /** A request is back (or failed): with none out, the clock goes on. */

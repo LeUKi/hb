@@ -33,7 +33,9 @@ import type { ApiBindings } from "../env";
 import { judgeUnitOf, minorFromJudge, wakeForJudge } from "../points/judge";
 import { decryptString, encryptString } from "../security/crypto";
 import { SANDBOXES, stateOf } from "./claims";
+import { endWaits, endWaitsSql, hasEndSql } from "./ending";
 import { waitingEventSql } from "./events";
+import { runEnding } from "./hook-end";
 import { runDueHook } from "./hook-run";
 import { ledgerHongbao, ownData, pendingTotal, poolLeft } from "./ledger";
 import { declarationsFor, judgedParams } from "./params";
@@ -72,14 +74,20 @@ export type WaitingWake = {
   dueAt: number;
   tries: number;
   deadline: number;
+  /** Over: onHongbaoEnd waits, and no submission for it. */
+  over: number;
 };
+
+/** From when a 红包's deadline is past to D1 too, whose clock may be behind. */
+const END_MARGIN_MS = 250;
 
 /**
  * What waits in a 红包 that can still run it; null when nothing does: past
  * its deadline too, whether or not its end is written yet. Written with
  * hooks: the first of its 时间表 or what its backend pushed (from when that
  * came), or, at once, whom its last run settled and who are not paid yet
- * (hook-run.ts).
+ * (hook-run.ts); then onHongbaoEnd, at its deadline or once it is over, and
+ * when that asked to run again (ending.ts).
  */
 export async function waitingWake(
   env: ApiBindings,
@@ -87,12 +95,17 @@ export async function waitingWake(
 ): Promise<WaitingWake | null> {
   const row =
     await env.DB.prepare(`SELECT w.n, COALESCE(w.tries, 0) AS tries, a.deadline,
-        CASE WHEN c.settling_run IS NOT NULL THEN 0 WHEN c.hooks IS NOT NULL
-          THEN (SELECT MIN(at) FROM (SELECT ${firstTimerSql("a.id")} AS at UNION ALL SELECT ${waitingEventSql("a.id")}))
+        (a.ended_at IS NOT NULL OR a.deadline <= ?2) AS over,
+        CASE WHEN a.ended_at IS NOT NULL OR a.deadline <= ?2
+          THEN COALESCE(c.end_next_at, a.ended_at, a.deadline + ${END_MARGIN_MS})
+          WHEN c.settling_run IS NOT NULL THEN 0 WHEN c.hooks IS NOT NULL
+          THEN (SELECT MIN(at) FROM (SELECT ${firstTimerSql("a.id")} AS at UNION ALL SELECT ${waitingEventSql("a.id")}
+            UNION ALL SELECT a.deadline + ${END_MARGIN_MS} WHERE ${hasEndSql("c")}))
           ELSE w.due_at END AS dueAt
       FROM activities a JOIN activity_code c ON c.activity_id = a.id
       LEFT JOIN judge_wakes w ON w.activity_id = a.id AND w.ran_at IS NULL AND w.failure IS NULL
-    WHERE a.id = ? AND a.ended_at IS NULL AND a.deadline > ? AND c.paused_at IS NULL AND c.stopped_at IS NULL`)
+    WHERE a.id = ?1 AND ((a.ended_at IS NULL AND a.deadline > ?2 AND c.paused_at IS NULL AND c.stopped_at IS NULL)
+      OR ${endWaitsSql("a", "c", "?2")})`)
       .bind(activityId, Date.now())
       .first<Omit<WaitingWake, "dueAt"> & { dueAt: number | null }>();
   return row && row.dueAt !== null ? { ...row, dueAt: row.dueAt } : null;
@@ -548,6 +561,8 @@ export async function runWake(
   env: ApiBindings,
   activityId: string,
   hooks: JudgeHooks = {},
+  /** 维护模式 held it up since it was last tried (hook-end.ts). */
+  held = false,
 ): Promise<WakeOutcome> {
   const [activity, row, waiting] = await Promise.all([
     findActivity(env, activityId),
@@ -558,13 +573,15 @@ export async function runWake(
     !activity ||
     !waiting ||
     !row?.seedCiphertext ||
-    row.protocol < LEDGER_PROTOCOL ||
-    activityStatus(activity) !== "active"
+    row.protocol < LEDGER_PROTOCOL
   )
     return { kind: "none" };
   if (Date.now() < waiting.dueAt) return { kind: "early", at: waiting.dueAt };
-  if (!(await takesClaims(env, activity))) return { kind: "wait" };
   const opened = hooksOf(row);
+  if (opened && endWaits(activity, row) !== null)
+    return runEnding(env, { activity, row, opened }, hooks, held);
+  if (activityStatus(activity) !== "active") return { kind: "none" };
+  if (!(await takesClaims(env, activity))) return { kind: "wait" };
   if (opened) return runDueHook(env, { activity, row, opened }, hooks);
   const network = networkOf(row);
   const online = network ? hooks.network : undefined;

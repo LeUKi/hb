@@ -15,11 +15,13 @@ import {
   activityListFields,
   activityListStatusCaseSql,
 } from "../activities/history-query";
+import { databaseNow } from "../activities/lifecycle";
 import { activityStatus, projectActivitySummary } from "../activities/service";
 import type { ActivityRow } from "../activities/storage";
 import { createDb } from "../db/client";
 import { activities } from "../db/schema";
 import type { ApiBindings } from "../env";
+import { endWaitsSql } from "../judge/ending";
 import { withPoolLeft } from "../judge/ledger";
 import { pausedByWakeSql } from "../judge/pause";
 import { listedPaymentSql, listedStateSql } from "../payments/current";
@@ -289,6 +291,7 @@ export async function activityDetail(
       ${lifecycleSql} AS lifecycle,
       c.fingerprint AS code_fingerprint, c.failures_in_row AS code_failures, c.paused_at AS code_paused_at,
       ${pausedByWakeSql("c")} AS code_paused_by_wake,
+      ${endWaitsSql("a", "c", databaseNow)} AS code_waits_for_end,
       c.stopped_at AS code_stopped_at, s.display_name AS code_stopped_by,
       json_extract(a.config,'$.pageUrl') AS page_url, a.page_stopped_at,
       ps.display_name AS page_stopped_by
@@ -359,6 +362,9 @@ export async function activityDetail(
                 row.code_paused_at === null ? null : asInt(row.code_paused_at),
               ...(row.code_paused_by_wake === 1
                 ? { pausedByWake: true as const }
+                : {}),
+              ...(row.code_waits_for_end === 1
+                ? { waitsForEnd: true as const }
                 : {}),
               stoppedAt:
                 row.code_stopped_at === null

@@ -19,6 +19,7 @@ import { decryptString, encryptString } from "../security/crypto";
 import { keyStands } from "./backend-auth";
 import { backendStopped } from "./backend-stops";
 import type { BatchOutcome, QueuedJudgment } from "./batch";
+import { endWaitsSql } from "./ending";
 import { FAILURES_TO_PAUSE } from "./pause";
 import { hooksOf, judgeData } from "./storage";
 import { PUSHED_BYTES, weigh } from "./timers";
@@ -632,6 +633,54 @@ export async function waitingHongbaoEvent(
   return { ...event, data };
 }
 
+/**
+ * Those about the whole 红包 its end came before (onHongbaoEnd is told of
+ * them, docs/judge-hooks-design.md §8), in the order they came; none of a
+ * backend stopped or a key taken away since.
+ */
+export async function endedEvents(env: ApiBindings, activityId: string) {
+  const { results } =
+    await env.DB.prepare(`SELECT id, type, origin, key, arrived_at AS arrivedAt, body_ciphertext AS body
+      FROM judge_events WHERE activity_id = ? AND kind = 'hongbao' AND outcome = 'ended' AND body_ciphertext IS NOT NULL
+      ORDER BY seq`)
+      .bind(activityId)
+      .all<Omit<HongbaoEvent, "data"> & { body: string }>();
+  const events = await Promise.all(
+    results.map(async ({ body, ...event }): Promise<HongbaoEvent | null> => {
+      const [stopped, stands] = await Promise.all([
+        backendStopped(env, activityId, event.origin),
+        keyStands(env, event.origin, event.key),
+      ]);
+      if (stopped || !stands) return null;
+      const { data = null } = await openBody(env, activityId, event.id, body);
+      return { ...event, data };
+    }),
+  );
+  return events.filter((event) => event !== null);
+}
+
+/** They were told to the nth run, the end's; or, without one, to nobody. */
+export const endedEventStatements = (
+  env: ApiBindings,
+  activityId: string,
+  told: { n: number; events: HongbaoEvent[] } | null,
+) => [
+  ...(told && told.events.length > 0
+    ? [
+        env.DB.prepare(`UPDATE judge_events SET outcome = 'done', run_n = ?, body_ciphertext = NULL
+          WHERE activity_id = ? AND outcome = 'ended' AND id IN (SELECT value FROM json_each(?))`).bind(
+          told.n,
+          activityId,
+          JSON.stringify(told.events.map(({ id }) => id)),
+        ),
+      ]
+    : []),
+  env.DB.prepare(`UPDATE judge_events SET body_ciphertext = NULL
+    WHERE activity_id = ? AND kind = 'hongbao' AND outcome = 'ended' AND body_ciphertext IS NOT NULL`).bind(
+    activityId,
+  ),
+];
+
 /** The end of one about the whole 红包, in its run's batch or without one. */
 export const finishEventStatement = (
   env: ApiBindings,
@@ -697,8 +746,10 @@ export async function eventStatus(
     findActivity(env, activityId),
     env.DB.prepare(`SELECT e.kind, e.type, e.items, e.results, e.run_n AS runN, e.outcome, e.detail,
         e.arrived_at AS arrivedAt, e.finished_at AS finishedAt, c.paused_at AS pausedAt, c.stopped_at AS stoppedAt,
-        c.failures_in_row AS failuresInRow, c.run_bytes AS runBytes
-      FROM judge_events e JOIN activity_code c ON c.activity_id = e.activity_id
+        c.failures_in_row AS failuresInRow, c.run_bytes AS runBytes,
+        (e.outcome = 'ended' AND e.kind = 'hongbao' AND e.body_ciphertext IS NOT NULL
+          AND ${endWaitsSql("a", "c", databaseNow)}) AS atEnd
+      FROM judge_events e JOIN activity_code c ON c.activity_id = e.activity_id JOIN activities a ON a.id = e.activity_id
       WHERE e.activity_id = ? AND e.id = ?`)
       .bind(activityId, eventId)
       .first<{
@@ -715,15 +766,21 @@ export async function eventStatus(
         stoppedAt: number | null;
         failuresInRow: number;
         runBytes: number;
+        /** The end came first: onHongbaoEnd is still to be told of it. */
+        atEnd: number | null;
       }>(),
   ]);
   if (!activity || !row) return null;
+  if (row.atEnd === 1) Object.assign(row, { outcome: null, finishedAt: null });
   const { step } = judgeUnitOf(activity);
   const units = (minor: number) => minor / step;
   const results = resultsOf(row.results);
   let status: "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
   let message = row.outcome ? OUTCOME_WORDS[row.outcome] : null;
-  if (row.outcome === null) {
+  if (row.atEnd === 1) {
+    status = "queued";
+    message = "红包结束了，会交给 onHongbaoEnd 一起处理。";
+  } else if (row.outcome === null) {
     status = row.kind === "users" && results.length > 0 ? "running" : "queued";
     try {
       await assertTakesClaims(env, activity, await readPlatformControls(env));

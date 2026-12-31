@@ -7,6 +7,7 @@ import { keyParams, readKeyValue } from "../../../../kit/runtime/index.mjs";
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import { decryptString, encryptString } from "../security/crypto";
+import { endWaitsSql } from "./ending";
 import { judgeData } from "./storage";
 
 type Values = Record<string, string>;
@@ -121,12 +122,15 @@ export const dropKeysStatement = (env: ApiBindings, activityId: string) =>
 
 /**
  * Every 红包 over or deleted lets go of its 密钥 (the maintenance task; a
- * read past its end lets go of its own sooner).
+ * read past its end lets go of its own sooner), but for one whose
+ * onHongbaoEnd may still ask with them (docs/judge-hooks-design.md §8).
  */
 export async function sweepKeys(env: ApiBindings, now = Date.now()) {
   await env.DB.prepare(`DELETE FROM activity_keys WHERE activity_id IN (SELECT a.id FROM activities a
       WHERE a.deleted_at IS NOT NULL OR a.ended_at IS NOT NULL OR (a.opened_at IS NOT NULL
-        AND (a.claimed_count >= a.total_count OR (a.deadline IS NOT NULL AND a.deadline <= ?1))))`)
+        AND (a.claimed_count >= a.total_count OR (a.deadline IS NOT NULL AND a.deadline <= ?1))))
+    AND NOT EXISTS(SELECT 1 FROM activities a JOIN activity_code c ON c.activity_id = a.id
+      WHERE a.id = activity_keys.activity_id AND a.deleted_at IS NULL AND ${endWaitsSql("a", "c", "?1")})`)
     .bind(now)
     .run();
 }

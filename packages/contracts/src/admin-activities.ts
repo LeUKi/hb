@@ -136,6 +136,8 @@ export type AdminActivityDetail = AdminActivityListItem & {
     pausedAt: number | null;
     /** One 到点执行 paused it (docs/judge-wake-design.md §2.4). */
     pausedByWake?: true;
+    /** It is over; its onHongbaoEnd is still to run (docs/judge-hooks-design.md §8). */
+    waitsForEnd?: true;
     stoppedAt: number | null;
     stoppedBy: string | null;
   };

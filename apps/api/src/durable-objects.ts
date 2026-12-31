@@ -129,6 +129,7 @@ import {
   type SentJudgment,
 } from "./judge/batch";
 import { admitCodeClaim } from "./judge/claims";
+import { waitsForEnd } from "./judge/ending";
 import {
   EVENT_LIMITS,
   EventBusyError,
@@ -292,6 +293,8 @@ const CODE_QUEUE = 500;
  */
 const WAKE_ACTIVITY = "wakeActivityId";
 const WAKE_FAILURES = "wakeFailures";
+/** 维护模式 kept it from running meanwhile (judge/hook-end.ts). */
+const WAKE_HELD = "wakeHeld";
 /** One that may not run now is looked at again after this (§2.3). */
 const WAKE_AGAIN_MS = 60_000;
 /**
@@ -1793,7 +1796,14 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     await this.receiving;
     for (let run = 0; run < WAKE_RUNS_FIRST; run += 1) {
       const wake = await this.wakeDue(id);
-      if (!wake || wake.dueAt > arrivedAt) return;
+      // Over, it is told so at once: onHongbaoEnd comes in its own time.
+      if (
+        !wake ||
+        wake.dueAt > arrivedAt ||
+        wake.over === 1 ||
+        arrivedAt >= wake.deadline
+      )
+        return;
       const running = this.wakeNow(id);
       const { kind } = await (this.pushing && Number.isFinite(patience)
         ? within(running, patience, { kind: "wait" as const })
@@ -1821,8 +1831,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    * their place first, then it takes its own in the line. Not run, it is
    * tried again: a failure as a draw's is (drawRetryDelay), one that may
    * not run now in a minute, and either just before the deadline rather
-   * than past it, when it never would. Whatever came of it, the alarm is
-   * set for the next.
+   * than past it, when it never would (onHongbaoEnd alone is past it:
+   * judge/hook-end.ts). Whatever came of it, the alarm is set for the next.
    */
   private async runDueWake(id: string): Promise<WakeOutcome> {
     const wake = await this.wakeDue(id);
@@ -1848,8 +1858,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       return now < last ? Math.min(now + delay, last) : now + delay;
     };
     return this.serialize(async () => {
+      const held = (await this.ctx.storage.get(WAKE_HELD)) === true;
+      if (held) await this.ctx.storage.delete(WAKE_HELD);
+      const hooks = this.claimHooks(id);
       const outcome: WakeOutcome = wake
-        ? await runWake(this.env, id, this.claimHooks(id)).catch((error) => {
+        ? await runWake(this.env, id, hooks, held).catch((error) => {
             console.error("activity_wake_failed", {
               activityId: id,
               errorName: error instanceof Error ? error.name : typeof error,
@@ -2422,6 +2435,9 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       row.endedAt !== null &&
       (await isSettling(this.env, activityId))
     ) {
+      // onHongbaoEnd comes first (docs/judge-hooks-design.md §8).
+      if (await waitsForEnd(this.env, activityId))
+        return this.armWake(activityId);
       if (
         (await pendingTotal(this.env, activityId)) > 0 &&
         (await settlingPaused(this.env, row))
@@ -2555,6 +2571,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     // 维护模式: a deadline or draw comes back once it is over (syncAlarm).
     if (ownTurn && inMaintenanceMode(this.env)) {
       if (!own) await this.ctx.storage.put(ACTIVITY_ALARM, Date.now());
+      if ((await this.ctx.storage.get(WAKE_ACTIVITY)) !== undefined)
+        await this.ctx.storage.put(WAKE_HELD, true);
     } else if (ownTurn) {
       await this.ctx.storage.put({
         [ACTIVITY_ALARM]: 0,

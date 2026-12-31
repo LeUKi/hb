@@ -56,12 +56,8 @@
           "name": "account_attempt_cooldowns_user_id_users_id_fk",
           "tableFrom": "account_attempt_cooldowns",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -429,66 +425,45 @@
       "indexes": {
         "activities_author_request_unique": {
           "name": "activities_author_request_unique",
-          "columns": [
-            "author_id",
-            "creation_request_id"
-          ],
+          "columns": ["author_id", "creation_request_id"],
           "isUnique": true
         },
         "activities_author_created_idx": {
           "name": "activities_author_created_idx",
-          "columns": [
-            "author_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["author_id", "created_at", "id"],
           "isUnique": false
         },
         "activities_deadline_idx": {
           "name": "activities_deadline_idx",
-          "columns": [
-            "deadline"
-          ],
+          "columns": ["deadline"],
           "isUnique": false
         },
         "activities_running_idx": {
           "name": "activities_running_idx",
-          "columns": [
-            "id"
-          ],
+          "columns": ["id"],
           "isUnique": false,
           "where": "\"activities\".\"reward_type\" = 'ldc' AND \"activities\".\"deleted_at\" IS NULL AND \"activities\".\"opened_at\" IS NOT NULL AND \"activities\".\"ended_at\" IS NULL"
         },
         "activities_unarchived_idx": {
           "name": "activities_unarchived_idx",
-          "columns": [
-            "ended_at"
-          ],
+          "columns": ["ended_at"],
           "isUnique": false,
           "where": "\"activities\".\"reward_type\" = 'ldc' AND \"activities\".\"deleted_at\" IS NULL AND \"activities\".\"opened_at\" IS NOT NULL AND \"activities\".\"ended_at\" IS NOT NULL AND \"activities\".\"archived_at\" IS NULL"
         },
         "activities_topic_idx": {
           "name": "activities_topic_idx",
-          "columns": [
-            "topic_id"
-          ],
+          "columns": ["topic_id"],
           "isUnique": false
         },
         "activities_page_stopped_idx": {
           "name": "activities_page_stopped_idx",
-          "columns": [
-            "page_stopped_at",
-            "id"
-          ],
+          "columns": ["page_stopped_at", "id"],
           "isUnique": false,
           "where": "\"activities\".\"page_stopped_at\" IS NOT NULL"
         },
         "activities_admin_created_idx": {
           "name": "activities_admin_created_idx",
-          "columns": [
-            "\"created_at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["\"created_at\" DESC", "\"id\" DESC"],
           "isUnique": false,
           "where": "\"activities\".\"deleted_at\" IS NULL"
         },
@@ -505,40 +480,25 @@
         },
         "activities_points_opened_idx": {
           "name": "activities_points_opened_idx",
-          "columns": [
-            "points_system_id",
-            "\"opened_at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["points_system_id", "\"opened_at\" DESC", "\"id\" DESC"],
           "isUnique": false,
           "where": "\"activities\".\"points_system_id\" IS NOT NULL AND \"activities\".\"opened_at\" IS NOT NULL"
         },
         "activities_scheduled_idx": {
           "name": "activities_scheduled_idx",
-          "columns": [
-            "scheduled_open_at",
-            "id"
-          ],
+          "columns": ["scheduled_open_at", "id"],
           "isUnique": false,
           "where": "\"activities\".\"scheduled_open_at\" IS NOT NULL"
         },
         "activities_square_opened_idx": {
           "name": "activities_square_opened_idx",
-          "columns": [
-            "join_square",
-            "\"opened_at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["join_square", "\"opened_at\" DESC", "\"id\" DESC"],
           "isUnique": false,
           "where": "\"activities\".\"archived_at\" IS NULL AND \"activities\".\"opened_at\" IS NOT NULL"
         },
         "activities_topic_opened_idx": {
           "name": "activities_topic_opened_idx",
-          "columns": [
-            "topic_id",
-            "\"opened_at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["topic_id", "\"opened_at\" DESC", "\"id\" DESC"],
           "isUnique": false,
           "where": "\"activities\".\"archived_at\" IS NULL AND \"activities\".\"opened_at\" IS NOT NULL"
         }
@@ -548,12 +508,8 @@
           "name": "activities_author_id_users_id_fk",
           "tableFrom": "activities",
           "tableTo": "users",
-          "columnsFrom": [
-            "author_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["author_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -561,12 +517,8 @@
           "name": "activities_merchant_id_merchants_id_fk",
           "tableFrom": "activities",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -574,12 +526,8 @@
           "name": "activities_points_system_id_points_systems_id_fk",
           "tableFrom": "activities",
           "tableTo": "points_systems",
-          "columnsFrom": [
-            "points_system_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["points_system_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -587,12 +535,8 @@
           "name": "activities_page_stopped_by_user_id_users_id_fk",
           "tableFrom": "activities",
           "tableTo": "users",
-          "columnsFrom": [
-            "page_stopped_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["page_stopped_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -666,9 +610,7 @@
       "indexes": {
         "activity_announcements_judgment_unique": {
           "name": "activity_announcements_judgment_unique",
-          "columns": [
-            "submission_row_id"
-          ],
+          "columns": ["submission_row_id"],
           "isUnique": true
         }
       },
@@ -677,12 +619,8 @@
           "name": "activity_announcements_activity_id_activities_id_fk",
           "tableFrom": "activity_announcements",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -690,12 +628,8 @@
           "name": "activity_announcements_user_id_users_id_fk",
           "tableFrom": "activity_announcements",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -703,12 +637,8 @@
           "name": "activity_announcements_submission_row_id_code_judgments_submission_row_id_fk",
           "tableFrom": "activity_announcements",
           "tableTo": "code_judgments",
-          "columnsFrom": [
-            "submission_row_id"
-          ],
-          "columnsTo": [
-            "submission_row_id"
-          ],
+          "columnsFrom": ["submission_row_id"],
+          "columnsTo": ["submission_row_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -716,24 +646,15 @@
           "name": "activity_announcements_run_fk",
           "tableFrom": "activity_announcements",
           "tableTo": "judge_wakes",
-          "columnsFrom": [
-            "activity_id",
-            "run_n"
-          ],
-          "columnsTo": [
-            "activity_id",
-            "n"
-          ],
+          "columnsFrom": ["activity_id", "run_n"],
+          "columnsTo": ["activity_id", "n"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "activity_announcements_activity_id_n_pk": {
-          "columns": [
-            "activity_id",
-            "n"
-          ],
+          "columns": ["activity_id", "n"],
           "name": "activity_announcements_activity_id_n_pk"
         }
       },
@@ -1061,39 +982,50 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "end_first_at": {
+          "name": "end_first_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "end_next_at": {
+          "name": "end_next_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "end_ran_at": {
+          "name": "end_ran_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
         "activity_code_judge_idx": {
           "name": "activity_code_judge_idx",
-          "columns": [
-            "judge_id",
-            "judge_version"
-          ],
+          "columns": ["judge_id", "judge_version"],
           "isUnique": false
         },
         "activity_code_settling_idx": {
           "name": "activity_code_settling_idx",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": false,
           "where": "\"activity_code\".\"protocol\" >= 5 AND \"activity_code\".\"settled_at\" IS NULL"
         },
         "activity_code_settling_run_idx": {
           "name": "activity_code_settling_run_idx",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": false,
           "where": "\"activity_code\".\"settling_run\" IS NOT NULL"
         },
         "activity_code_stopped_idx": {
           "name": "activity_code_stopped_idx",
-          "columns": [
-            "stopped_at",
-            "activity_id"
-          ],
+          "columns": ["stopped_at", "activity_id"],
           "isUnique": false,
           "where": "\"activity_code\".\"stopped_at\" IS NOT NULL"
         }
@@ -1103,12 +1035,8 @@
           "name": "activity_code_activity_id_activities_id_fk",
           "tableFrom": "activity_code",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1116,12 +1044,8 @@
           "name": "activity_code_stopped_by_user_id_users_id_fk",
           "tableFrom": "activity_code",
           "tableTo": "users",
-          "columnsFrom": [
-            "stopped_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["stopped_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1129,12 +1053,8 @@
           "name": "activity_code_judge_id_judges_id_fk",
           "tableFrom": "activity_code",
           "tableTo": "judges",
-          "columnsFrom": [
-            "judge_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["judge_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1186,12 +1106,8 @@
           "name": "activity_draw_plans_activity_id_activities_id_fk",
           "tableFrom": "activity_draw_plans",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1243,12 +1159,8 @@
           "name": "activity_keys_activity_id_activities_id_fk",
           "tableFrom": "activity_keys",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1311,17 +1223,12 @@
       "indexes": {
         "activity_passwords_activity_digest_unique": {
           "name": "activity_passwords_activity_digest_unique",
-          "columns": [
-            "activity_id",
-            "digest"
-          ],
+          "columns": ["activity_id", "digest"],
           "isUnique": true
         },
         "activity_passwords_digest_idx": {
           "name": "activity_passwords_digest_idx",
-          "columns": [
-            "digest"
-          ],
+          "columns": ["digest"],
           "isUnique": false
         }
       },
@@ -1330,12 +1237,8 @@
           "name": "activity_passwords_activity_id_activities_id_fk",
           "tableFrom": "activity_passwords",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1477,35 +1380,22 @@
       "indexes": {
         "activity_raises_activity_seq_unique": {
           "name": "activity_raises_activity_seq_unique",
-          "columns": [
-            "activity_id",
-            "seq"
-          ],
+          "columns": ["activity_id", "seq"],
           "isUnique": true
         },
         "activity_raises_request_unique": {
           "name": "activity_raises_request_unique",
-          "columns": [
-            "user_id",
-            "request_id"
-          ],
+          "columns": ["user_id", "request_id"],
           "isUnique": true
         },
         "activity_raises_activity_user_idx": {
           "name": "activity_raises_activity_user_idx",
-          "columns": [
-            "activity_id",
-            "user_id"
-          ],
+          "columns": ["activity_id", "user_id"],
           "isUnique": false
         },
         "activity_raises_user_time_idx": {
           "name": "activity_raises_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["user_id", "created_at", "id"],
           "isUnique": false
         }
       },
@@ -1514,12 +1404,8 @@
           "name": "activity_raises_activity_id_activities_id_fk",
           "tableFrom": "activity_raises",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1527,12 +1413,8 @@
           "name": "activity_raises_user_id_users_id_fk",
           "tableFrom": "activity_raises",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1682,12 +1564,8 @@
           "name": "activity_random_proofs_activity_id_activities_id_fk",
           "tableFrom": "activity_random_proofs",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1764,36 +1642,22 @@
       "indexes": {
         "activity_registrations_user_unique": {
           "name": "activity_registrations_user_unique",
-          "columns": [
-            "activity_id",
-            "user_id"
-          ],
+          "columns": ["activity_id", "user_id"],
           "isUnique": true
         },
         "activity_registrations_ordinal_unique": {
           "name": "activity_registrations_ordinal_unique",
-          "columns": [
-            "activity_id",
-            "ordinal"
-          ],
+          "columns": ["activity_id", "ordinal"],
           "isUnique": true
         },
         "activity_registrations_user_time_idx": {
           "name": "activity_registrations_user_time_idx",
-          "columns": [
-            "user_id",
-            "registered_at",
-            "id"
-          ],
+          "columns": ["user_id", "registered_at", "id"],
           "isUnique": false
         },
         "activity_registrations_activity_time_idx": {
           "name": "activity_registrations_activity_time_idx",
-          "columns": [
-            "activity_id",
-            "registered_at",
-            "id"
-          ],
+          "columns": ["activity_id", "registered_at", "id"],
           "isUnique": false
         }
       },
@@ -1802,12 +1666,8 @@
           "name": "activity_registrations_activity_id_activities_id_fk",
           "tableFrom": "activity_registrations",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1815,12 +1675,8 @@
           "name": "activity_registrations_user_id_users_id_fk",
           "tableFrom": "activity_registrations",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1828,12 +1684,8 @@
           "name": "activity_registrations_password_id_activity_passwords_id_fk",
           "tableFrom": "activity_registrations",
           "tableTo": "activity_passwords",
-          "columnsFrom": [
-            "password_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["password_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1899,12 +1751,8 @@
           "name": "activity_viewer_stats_activity_id_activities_id_fk",
           "tableFrom": "activity_viewer_stats",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1990,32 +1838,22 @@
       "indexes": {
         "attempt_events_submission_unique": {
           "name": "attempt_events_submission_unique",
-          "columns": [
-            "submission_row_id"
-          ],
+          "columns": ["submission_row_id"],
           "isUnique": true
         },
         "attempt_events_claim_unique": {
           "name": "attempt_events_claim_unique",
-          "columns": [
-            "claim_id"
-          ],
+          "columns": ["claim_id"],
           "isUnique": true
         },
         "attempt_events_activity_digest_idx": {
           "name": "attempt_events_activity_digest_idx",
-          "columns": [
-            "activity_id",
-            "digest"
-          ],
+          "columns": ["activity_id", "digest"],
           "isUnique": false
         },
         "attempt_events_activity_user_idx": {
           "name": "attempt_events_activity_user_idx",
-          "columns": [
-            "activity_id",
-            "user_id"
-          ],
+          "columns": ["activity_id", "user_id"],
           "isUnique": false
         }
       },
@@ -2024,12 +1862,8 @@
           "name": "attempt_events_submission_row_id_redemption_submissions_id_fk",
           "tableFrom": "attempt_events",
           "tableTo": "redemption_submissions",
-          "columnsFrom": [
-            "submission_row_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["submission_row_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2037,12 +1871,8 @@
           "name": "attempt_events_activity_id_activities_id_fk",
           "tableFrom": "attempt_events",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2050,12 +1880,8 @@
           "name": "attempt_events_user_id_users_id_fk",
           "tableFrom": "attempt_events",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2063,12 +1889,8 @@
           "name": "attempt_events_matched_password_id_activity_passwords_id_fk",
           "tableFrom": "attempt_events",
           "tableTo": "activity_passwords",
-          "columnsFrom": [
-            "matched_password_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["matched_password_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2076,12 +1898,8 @@
           "name": "attempt_events_claim_id_claims_id_fk",
           "tableFrom": "attempt_events",
           "tableTo": "claims",
-          "columnsFrom": [
-            "claim_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["claim_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2160,10 +1978,7 @@
       "indexes": {
         "attempt_rate_limit_changes_time_idx": {
           "name": "attempt_rate_limit_changes_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         }
       },
@@ -2264,12 +2079,8 @@
           "name": "balance_accounts_user_id_users_id_fk",
           "tableFrom": "balance_accounts",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2353,25 +2164,17 @@
       "indexes": {
         "balance_adjustments_request_unique": {
           "name": "balance_adjustments_request_unique",
-          "columns": [
-            "request_id"
-          ],
+          "columns": ["request_id"],
           "isUnique": true
         },
         "balance_adjustments_user_time_idx": {
           "name": "balance_adjustments_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         },
         "balance_adjustments_time_idx": {
           "name": "balance_adjustments_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         }
       },
@@ -2380,12 +2183,8 @@
           "name": "balance_adjustments_user_id_users_id_fk",
           "tableFrom": "balance_adjustments",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2506,17 +2305,12 @@
       "indexes": {
         "balance_api_keys_token_unique": {
           "name": "balance_api_keys_token_unique",
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "isUnique": true
         },
         "balance_api_keys_user_idx": {
           "name": "balance_api_keys_user_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         }
       },
@@ -2525,12 +2319,8 @@
           "name": "balance_api_keys_user_id_users_id_fk",
           "tableFrom": "balance_api_keys",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2538,12 +2328,8 @@
           "name": "balance_api_keys_revoked_by_user_id_users_id_fk",
           "tableFrom": "balance_api_keys",
           "tableTo": "users",
-          "columnsFrom": [
-            "revoked_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["revoked_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2741,36 +2527,22 @@
       "indexes": {
         "balance_checkouts_business_no_unique": {
           "name": "balance_checkouts_business_no_unique",
-          "columns": [
-            "business_no"
-          ],
+          "columns": ["business_no"],
           "isUnique": true
         },
         "balance_checkouts_request_unique": {
           "name": "balance_checkouts_request_unique",
-          "columns": [
-            "from_user_id",
-            "request_id"
-          ],
+          "columns": ["from_user_id", "request_id"],
           "isUnique": true
         },
         "balance_checkouts_from_time_idx": {
           "name": "balance_checkouts_from_time_idx",
-          "columns": [
-            "from_user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["from_user_id", "created_at", "id"],
           "isUnique": false
         },
         "balance_checkouts_to_status_time_idx": {
           "name": "balance_checkouts_to_status_time_idx",
-          "columns": [
-            "to_user_id",
-            "status",
-            "created_at",
-            "id"
-          ],
+          "columns": ["to_user_id", "status", "created_at", "id"],
           "isUnique": false
         }
       },
@@ -2779,12 +2551,8 @@
           "name": "balance_checkouts_from_user_id_users_id_fk",
           "tableFrom": "balance_checkouts",
           "tableTo": "users",
-          "columnsFrom": [
-            "from_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["from_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2792,12 +2560,8 @@
           "name": "balance_checkouts_to_user_id_users_id_fk",
           "tableFrom": "balance_checkouts",
           "tableTo": "users",
-          "columnsFrom": [
-            "to_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["to_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2805,12 +2569,8 @@
           "name": "balance_checkouts_merchant_id_merchants_id_fk",
           "tableFrom": "balance_checkouts",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2916,110 +2676,78 @@
       "indexes": {
         "balance_entries_topup_unique": {
           "name": "balance_entries_topup_unique",
-          "columns": [
-            "topup_id"
-          ],
+          "columns": ["topup_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'topup'"
         },
         "balance_entries_adjustment_unique": {
           "name": "balance_entries_adjustment_unique",
-          "columns": [
-            "adjustment_id"
-          ],
+          "columns": ["adjustment_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'adjustment'"
         },
         "balance_entries_lock_unique": {
           "name": "balance_entries_lock_unique",
-          "columns": [
-            "lock_id"
-          ],
+          "columns": ["lock_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'lock'"
         },
         "balance_entries_unlock_unique": {
           "name": "balance_entries_unlock_unique",
-          "columns": [
-            "lock_id"
-          ],
+          "columns": ["lock_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'unlock'"
         },
         "balance_entries_claim_deduct_unique": {
           "name": "balance_entries_claim_deduct_unique",
-          "columns": [
-            "claim_id"
-          ],
+          "columns": ["claim_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'deduct' AND \"balance_entries\".\"claim_id\" IS NOT NULL"
         },
         "balance_entries_claim_hongbao_unique": {
           "name": "balance_entries_claim_hongbao_unique",
-          "columns": [
-            "claim_id"
-          ],
+          "columns": ["claim_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'hongbao'"
         },
         "balance_entries_transfer_out_unique": {
           "name": "balance_entries_transfer_out_unique",
-          "columns": [
-            "transfer_id"
-          ],
+          "columns": ["transfer_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'transfer_out'"
         },
         "balance_entries_transfer_in_unique": {
           "name": "balance_entries_transfer_in_unique",
-          "columns": [
-            "transfer_id"
-          ],
+          "columns": ["transfer_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'transfer_in'"
         },
         "balance_entries_user_time_idx": {
           "name": "balance_entries_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["user_id", "created_at", "id"],
           "isUnique": false
         },
         "balance_entries_hongbao_idx": {
           "name": "balance_entries_hongbao_idx",
-          "columns": [
-            "user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["user_id", "created_at", "id"],
           "isUnique": false,
           "where": "\"balance_entries\".\"kind\" = 'hongbao'"
         },
         "balance_entries_raise_unique": {
           "name": "balance_entries_raise_unique",
-          "columns": [
-            "raise_id"
-          ],
+          "columns": ["raise_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'raise'"
         },
         "balance_entries_raise_lock_unique": {
           "name": "balance_entries_raise_lock_unique",
-          "columns": [
-            "raise_id"
-          ],
+          "columns": ["raise_id"],
           "isUnique": true,
           "where": "\"balance_entries\".\"kind\" = 'raise_lock'"
         },
         "balance_entries_raise_idx": {
           "name": "balance_entries_raise_idx",
-          "columns": [
-            "user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["user_id", "created_at", "id"],
           "isUnique": false,
           "where": "\"balance_entries\".\"kind\" = 'raise'"
         }
@@ -3029,12 +2757,8 @@
           "name": "balance_entries_user_id_users_id_fk",
           "tableFrom": "balance_entries",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3042,12 +2766,8 @@
           "name": "balance_entries_topup_id_balance_topups_id_fk",
           "tableFrom": "balance_entries",
           "tableTo": "balance_topups",
-          "columnsFrom": [
-            "topup_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["topup_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3055,12 +2775,8 @@
           "name": "balance_entries_adjustment_id_balance_adjustments_id_fk",
           "tableFrom": "balance_entries",
           "tableTo": "balance_adjustments",
-          "columnsFrom": [
-            "adjustment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["adjustment_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3068,12 +2784,8 @@
           "name": "balance_entries_claim_id_claims_id_fk",
           "tableFrom": "balance_entries",
           "tableTo": "claims",
-          "columnsFrom": [
-            "claim_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["claim_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3081,12 +2793,8 @@
           "name": "balance_entries_transfer_id_balance_transfers_id_fk",
           "tableFrom": "balance_entries",
           "tableTo": "balance_transfers",
-          "columnsFrom": [
-            "transfer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["transfer_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3199,26 +2907,17 @@
       "indexes": {
         "balance_invites_token_unique": {
           "name": "balance_invites_token_unique",
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "isUnique": true
         },
         "balance_invites_inviter_time_idx": {
           "name": "balance_invites_inviter_time_idx",
-          "columns": [
-            "inviter_user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["inviter_user_id", "created_at", "id"],
           "isUnique": false
         },
         "balance_invites_time_idx": {
           "name": "balance_invites_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         }
       },
@@ -3227,12 +2926,8 @@
           "name": "balance_invites_inviter_user_id_users_id_fk",
           "tableFrom": "balance_invites",
           "tableTo": "users",
-          "columnsFrom": [
-            "inviter_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inviter_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3240,12 +2935,8 @@
           "name": "balance_invites_accepted_user_id_users_id_fk",
           "tableFrom": "balance_invites",
           "tableTo": "users",
-          "columnsFrom": [
-            "accepted_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["accepted_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3253,12 +2944,8 @@
           "name": "balance_invites_stopped_by_user_id_users_id_fk",
           "tableFrom": "balance_invites",
           "tableTo": "users",
-          "columnsFrom": [
-            "stopped_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["stopped_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3350,32 +3037,23 @@
       "indexes": {
         "balance_locks_withdrawal_unique": {
           "name": "balance_locks_withdrawal_unique",
-          "columns": [
-            "withdrawal_id"
-          ],
+          "columns": ["withdrawal_id"],
           "isUnique": true
         },
         "balance_locks_activity_unique": {
           "name": "balance_locks_activity_unique",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": true,
           "where": "\"balance_locks\".\"status\" = 'active'"
         },
         "balance_locks_user_status_idx": {
           "name": "balance_locks_user_status_idx",
-          "columns": [
-            "user_id",
-            "status"
-          ],
+          "columns": ["user_id", "status"],
           "isUnique": false
         },
         "balance_locks_activity_user_idx": {
           "name": "balance_locks_activity_user_idx",
-          "columns": [
-            "user_id"
-          ],
+          "columns": ["user_id"],
           "isUnique": false,
           "where": "\"balance_locks\".\"purpose\" = 'activity'"
         }
@@ -3385,12 +3063,8 @@
           "name": "balance_locks_user_id_users_id_fk",
           "tableFrom": "balance_locks",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3398,12 +3072,8 @@
           "name": "balance_locks_withdrawal_id_balance_withdrawals_id_fk",
           "tableFrom": "balance_locks",
           "tableTo": "balance_withdrawals",
-          "columnsFrom": [
-            "withdrawal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["withdrawal_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3484,25 +3154,17 @@
       "indexes": {
         "balance_member_ends_user_idx": {
           "name": "balance_member_ends_user_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         },
         "balance_member_ends_time_idx": {
           "name": "balance_member_ends_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         },
         "balance_member_ends_invite_idx": {
           "name": "balance_member_ends_invite_idx",
-          "columns": [
-            "invite_id"
-          ],
+          "columns": ["invite_id"],
           "isUnique": false
         }
       },
@@ -3511,12 +3173,8 @@
           "name": "balance_member_ends_user_id_users_id_fk",
           "tableFrom": "balance_member_ends",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3524,12 +3182,8 @@
           "name": "balance_member_ends_invited_by_user_id_users_id_fk",
           "tableFrom": "balance_member_ends",
           "tableTo": "users",
-          "columnsFrom": [
-            "invited_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["invited_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3537,12 +3191,8 @@
           "name": "balance_member_ends_invite_id_balance_invites_id_fk",
           "tableFrom": "balance_member_ends",
           "tableTo": "balance_invites",
-          "columnsFrom": [
-            "invite_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["invite_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3550,12 +3200,8 @@
           "name": "balance_member_ends_actor_user_id_users_id_fk",
           "tableFrom": "balance_member_ends",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3604,16 +3250,12 @@
       "indexes": {
         "balance_members_invite_idx": {
           "name": "balance_members_invite_idx",
-          "columns": [
-            "invite_id"
-          ],
+          "columns": ["invite_id"],
           "isUnique": false
         },
         "balance_members_inviter_idx": {
           "name": "balance_members_inviter_idx",
-          "columns": [
-            "invited_by_user_id"
-          ],
+          "columns": ["invited_by_user_id"],
           "isUnique": false
         }
       },
@@ -3622,12 +3264,8 @@
           "name": "balance_members_user_id_users_id_fk",
           "tableFrom": "balance_members",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3635,12 +3273,8 @@
           "name": "balance_members_invited_by_user_id_users_id_fk",
           "tableFrom": "balance_members",
           "tableTo": "users",
-          "columnsFrom": [
-            "invited_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["invited_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3648,12 +3282,8 @@
           "name": "balance_members_invite_id_balance_invites_id_fk",
           "tableFrom": "balance_members",
           "tableTo": "balance_invites",
-          "columnsFrom": [
-            "invite_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["invite_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3718,17 +3348,12 @@
       "indexes": {
         "balance_setting_changes_version_unique": {
           "name": "balance_setting_changes_version_unique",
-          "columns": [
-            "next_version"
-          ],
+          "columns": ["next_version"],
           "isUnique": true
         },
         "balance_setting_changes_time_idx": {
           "name": "balance_setting_changes_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         }
       },
@@ -3957,10 +3582,7 @@
       "indexes": {
         "balance_topup_checks_topup_idx": {
           "name": "balance_topup_checks_topup_idx",
-          "columns": [
-            "topup_id",
-            "created_at"
-          ],
+          "columns": ["topup_id", "created_at"],
           "isUnique": false
         }
       },
@@ -3969,12 +3591,8 @@
           "name": "balance_topup_checks_topup_id_balance_topups_id_fk",
           "tableFrom": "balance_topup_checks",
           "tableTo": "balance_topups",
-          "columnsFrom": [
-            "topup_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["topup_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4188,51 +3806,33 @@
       "indexes": {
         "balance_topups_business_no_unique": {
           "name": "balance_topups_business_no_unique",
-          "columns": [
-            "business_no"
-          ],
+          "columns": ["business_no"],
           "isUnique": true
         },
         "balance_topups_request_unique": {
           "name": "balance_topups_request_unique",
-          "columns": [
-            "user_id",
-            "request_id"
-          ],
+          "columns": ["user_id", "request_id"],
           "isUnique": true
         },
         "balance_topups_user_time_idx": {
           "name": "balance_topups_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["user_id", "created_at", "id"],
           "isUnique": false
         },
         "balance_topups_status_time_idx": {
           "name": "balance_topups_status_time_idx",
-          "columns": [
-            "status",
-            "created_at"
-          ],
+          "columns": ["status", "created_at"],
           "isUnique": false
         },
         "balance_topups_attention_idx": {
           "name": "balance_topups_attention_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false,
           "where": "\"balance_topups\".\"flag\" IS NOT NULL OR (\"balance_topups\".\"status\" != 'credited' AND \"balance_topups\".\"last_check_result\" = 'credentials')"
         },
         "balance_topups_confirmed_idx": {
           "name": "balance_topups_confirmed_idx",
-          "columns": [
-            "credited_at",
-            "id"
-          ],
+          "columns": ["credited_at", "id"],
           "isUnique": false,
           "where": "\"balance_topups\".\"credited_by\" = 'admin'"
         }
@@ -4242,12 +3842,8 @@
           "name": "balance_topups_user_id_users_id_fk",
           "tableFrom": "balance_topups",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4255,12 +3851,8 @@
           "name": "balance_topups_merchant_id_merchants_id_fk",
           "tableFrom": "balance_topups",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4394,69 +3986,45 @@
       "indexes": {
         "balance_transfers_out_no_unique": {
           "name": "balance_transfers_out_no_unique",
-          "columns": [
-            "api_key_id",
-            "out_transfer_no"
-          ],
+          "columns": ["api_key_id", "out_transfer_no"],
           "isUnique": true,
           "where": "\"balance_transfers\".\"api_key_id\" IS NOT NULL"
         },
         "balance_transfers_request_unique": {
           "name": "balance_transfers_request_unique",
-          "columns": [
-            "from_user_id",
-            "request_id"
-          ],
+          "columns": ["from_user_id", "request_id"],
           "isUnique": true,
           "where": "\"balance_transfers\".\"request_id\" IS NOT NULL"
         },
         "balance_transfers_withdrawal_unique": {
           "name": "balance_transfers_withdrawal_unique",
-          "columns": [
-            "withdrawal_id"
-          ],
+          "columns": ["withdrawal_id"],
           "isUnique": true,
           "where": "\"balance_transfers\".\"withdrawal_id\" IS NOT NULL"
         },
         "balance_transfers_from_time_idx": {
           "name": "balance_transfers_from_time_idx",
-          "columns": [
-            "from_user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["from_user_id", "created_at", "id"],
           "isUnique": false
         },
         "balance_transfers_to_time_idx": {
           "name": "balance_transfers_to_time_idx",
-          "columns": [
-            "to_user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["to_user_id", "created_at", "id"],
           "isUnique": false
         },
         "balance_transfers_key_time_idx": {
           "name": "balance_transfers_key_time_idx",
-          "columns": [
-            "api_key_id",
-            "created_at"
-          ],
+          "columns": ["api_key_id", "created_at"],
           "isUnique": false
         },
         "balance_transfers_time_idx": {
           "name": "balance_transfers_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         },
         "balance_transfers_return_idx": {
           "name": "balance_transfers_return_idx",
-          "columns": [
-            "return_of"
-          ],
+          "columns": ["return_of"],
           "isUnique": false,
           "where": "\"balance_transfers\".\"return_of\" IS NOT NULL"
         }
@@ -4466,12 +4034,8 @@
           "name": "balance_transfers_from_user_id_users_id_fk",
           "tableFrom": "balance_transfers",
           "tableTo": "users",
-          "columnsFrom": [
-            "from_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["from_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4479,12 +4043,8 @@
           "name": "balance_transfers_to_user_id_users_id_fk",
           "tableFrom": "balance_transfers",
           "tableTo": "users",
-          "columnsFrom": [
-            "to_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["to_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4492,12 +4052,8 @@
           "name": "balance_transfers_withdrawal_id_balance_withdrawals_id_fk",
           "tableFrom": "balance_transfers",
           "tableTo": "balance_withdrawals",
-          "columnsFrom": [
-            "withdrawal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["withdrawal_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4505,12 +4061,8 @@
           "name": "balance_transfers_api_key_id_balance_api_keys_id_fk",
           "tableFrom": "balance_transfers",
           "tableTo": "balance_api_keys",
-          "columnsFrom": [
-            "api_key_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["api_key_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4518,12 +4070,8 @@
           "name": "balance_transfers_return_of_balance_transfers_id_fk",
           "tableFrom": "balance_transfers",
           "tableTo": "balance_transfers",
-          "columnsFrom": [
-            "return_of"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["return_of"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4593,17 +4141,12 @@
       "indexes": {
         "balance_withdrawal_releases_task_unique": {
           "name": "balance_withdrawal_releases_task_unique",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": true
         },
         "balance_withdrawal_releases_time_idx": {
           "name": "balance_withdrawal_releases_time_idx",
-          "columns": [
-            "created_at",
-            "withdrawal_id"
-          ],
+          "columns": ["created_at", "withdrawal_id"],
           "isUnique": false
         }
       },
@@ -4612,12 +4155,8 @@
           "name": "balance_withdrawal_releases_withdrawal_id_balance_withdrawals_id_fk",
           "tableFrom": "balance_withdrawal_releases",
           "tableTo": "balance_withdrawals",
-          "columnsFrom": [
-            "withdrawal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["withdrawal_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4625,12 +4164,8 @@
           "name": "balance_withdrawal_releases_task_id_payment_tasks_id_fk",
           "tableFrom": "balance_withdrawal_releases",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4638,12 +4173,8 @@
           "name": "balance_withdrawal_releases_lookup_attempt_id_payment_attempts_id_fk",
           "tableFrom": "balance_withdrawal_releases",
           "tableTo": "payment_attempts",
-          "columnsFrom": [
-            "lookup_attempt_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["lookup_attempt_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4651,12 +4182,8 @@
           "name": "balance_withdrawal_releases_actor_user_id_users_id_fk",
           "tableFrom": "balance_withdrawal_releases",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4818,42 +4345,27 @@
       "indexes": {
         "balance_withdrawals_business_no_unique": {
           "name": "balance_withdrawals_business_no_unique",
-          "columns": [
-            "business_no"
-          ],
+          "columns": ["business_no"],
           "isUnique": true
         },
         "balance_withdrawals_request_unique": {
           "name": "balance_withdrawals_request_unique",
-          "columns": [
-            "user_id",
-            "request_id"
-          ],
+          "columns": ["user_id", "request_id"],
           "isUnique": true
         },
         "balance_withdrawals_user_time_idx": {
           "name": "balance_withdrawals_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["user_id", "created_at", "id"],
           "isUnique": false
         },
         "balance_withdrawals_status_time_idx": {
           "name": "balance_withdrawals_status_time_idx",
-          "columns": [
-            "status",
-            "created_at"
-          ],
+          "columns": ["status", "created_at"],
           "isUnique": false
         },
         "balance_withdrawals_time_idx": {
           "name": "balance_withdrawals_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         }
       },
@@ -4862,12 +4374,8 @@
           "name": "balance_withdrawals_user_id_users_id_fk",
           "tableFrom": "balance_withdrawals",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4875,12 +4383,8 @@
           "name": "balance_withdrawals_merchant_id_merchants_id_fk",
           "tableFrom": "balance_withdrawals",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5073,34 +4577,23 @@
       "indexes": {
         "claim_conversions_claim_unique": {
           "name": "claim_conversions_claim_unique",
-          "columns": [
-            "claim_id"
-          ],
+          "columns": ["claim_id"],
           "isUnique": true
         },
         "claim_conversions_task_unique": {
           "name": "claim_conversions_task_unique",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": true
         },
         "claim_conversions_user_credited_idx": {
           "name": "claim_conversions_user_credited_idx",
-          "columns": [
-            "user_id",
-            "credited_at",
-            "id"
-          ],
+          "columns": ["user_id", "credited_at", "id"],
           "isUnique": false,
           "where": "\"claim_conversions\".\"status\" = 'done'"
         },
         "claim_conversions_status_time_idx": {
           "name": "claim_conversions_status_time_idx",
-          "columns": [
-            "status",
-            "updated_at"
-          ],
+          "columns": ["status", "updated_at"],
           "isUnique": false
         }
       },
@@ -5109,12 +4602,8 @@
           "name": "claim_conversions_claim_id_claims_id_fk",
           "tableFrom": "claim_conversions",
           "tableTo": "claims",
-          "columnsFrom": [
-            "claim_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["claim_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5122,12 +4611,8 @@
           "name": "claim_conversions_activity_id_activities_id_fk",
           "tableFrom": "claim_conversions",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5135,12 +4620,8 @@
           "name": "claim_conversions_user_id_users_id_fk",
           "tableFrom": "claim_conversions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5148,12 +4629,8 @@
           "name": "claim_conversions_task_id_payment_tasks_id_fk",
           "tableFrom": "claim_conversions",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5161,12 +4638,8 @@
           "name": "claim_conversions_merchant_id_merchants_id_fk",
           "tableFrom": "claim_conversions",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5174,12 +4647,8 @@
           "name": "claim_conversions_recipient_user_id_users_id_fk",
           "tableFrom": "claim_conversions",
           "tableTo": "users",
-          "columnsFrom": [
-            "recipient_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipient_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5257,36 +4726,22 @@
       "indexes": {
         "claims_activity_user_unique": {
           "name": "claims_activity_user_unique",
-          "columns": [
-            "activity_id",
-            "user_id"
-          ],
+          "columns": ["activity_id", "user_id"],
           "isUnique": true
         },
         "claims_activity_inventory_unique": {
           "name": "claims_activity_inventory_unique",
-          "columns": [
-            "activity_id",
-            "inventory_id"
-          ],
+          "columns": ["activity_id", "inventory_id"],
           "isUnique": true
         },
         "claims_user_time_idx": {
           "name": "claims_user_time_idx",
-          "columns": [
-            "user_id",
-            "claimed_at",
-            "id"
-          ],
+          "columns": ["user_id", "claimed_at", "id"],
           "isUnique": false
         },
         "claims_activity_time_idx": {
           "name": "claims_activity_time_idx",
-          "columns": [
-            "activity_id",
-            "claimed_at",
-            "id"
-          ],
+          "columns": ["activity_id", "claimed_at", "id"],
           "isUnique": false
         }
       },
@@ -5295,12 +4750,8 @@
           "name": "claims_activity_id_activities_id_fk",
           "tableFrom": "claims",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5308,12 +4759,8 @@
           "name": "claims_user_id_users_id_fk",
           "tableFrom": "claims",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5321,12 +4768,8 @@
           "name": "claims_password_id_activity_passwords_id_fk",
           "tableFrom": "claims",
           "tableTo": "activity_passwords",
-          "columnsFrom": [
-            "password_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["password_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5334,14 +4777,8 @@
           "name": "claims_activity_id_inventory_id_reward_inventory_activity_id_id_fk",
           "tableFrom": "claims",
           "tableTo": "reward_inventory",
-          "columnsFrom": [
-            "activity_id",
-            "inventory_id"
-          ],
-          "columnsTo": [
-            "activity_id",
-            "id"
-          ],
+          "columnsFrom": ["activity_id", "inventory_id"],
+          "columnsTo": ["activity_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5413,10 +4850,7 @@
       "indexes": {
         "code_failures_activity_time_idx": {
           "name": "code_failures_activity_time_idx",
-          "columns": [
-            "activity_id",
-            "created_at"
-          ],
+          "columns": ["activity_id", "created_at"],
           "isUnique": false
         }
       },
@@ -5425,12 +4859,8 @@
           "name": "code_failures_activity_id_activities_id_fk",
           "tableFrom": "code_failures",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5438,12 +4868,8 @@
           "name": "code_failures_user_id_users_id_fk",
           "tableFrom": "code_failures",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5573,50 +4999,28 @@
       "indexes": {
         "code_judge_people_recent_idx": {
           "name": "code_judge_people_recent_idx",
-          "columns": [
-            "activity_id",
-            "last_at",
-            "user_id"
-          ],
+          "columns": ["activity_id", "last_at", "user_id"],
           "isUnique": false
         },
         "code_judge_people_most_idx": {
           "name": "code_judge_people_most_idx",
-          "columns": [
-            "activity_id",
-            "judged",
-            "last_at",
-            "user_id"
-          ],
+          "columns": ["activity_id", "judged", "last_at", "user_id"],
           "isUnique": false
         },
         "code_judge_people_claimed_idx": {
           "name": "code_judge_people_claimed_idx",
-          "columns": [
-            "activity_id",
-            "claimed",
-            "last_at",
-            "user_id"
-          ],
+          "columns": ["activity_id", "claimed", "last_at", "user_id"],
           "isUnique": false
         },
         "code_judge_people_unsettled_idx": {
           "name": "code_judge_people_unsettled_idx",
-          "columns": [
-            "activity_id",
-            "first_at",
-            "user_id"
-          ],
+          "columns": ["activity_id", "first_at", "user_id"],
           "isUnique": false,
           "where": "\"code_judge_people\".\"settled_at\" IS NULL"
         },
         "code_judge_people_user_idx": {
           "name": "code_judge_people_user_idx",
-          "columns": [
-            "user_id",
-            "first_at",
-            "activity_id"
-          ],
+          "columns": ["user_id", "first_at", "activity_id"],
           "isUnique": false,
           "where": "\"code_judge_people\".\"claimed\" = 0"
         }
@@ -5626,12 +5030,8 @@
           "name": "code_judge_people_activity_id_activities_id_fk",
           "tableFrom": "code_judge_people",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5639,12 +5039,8 @@
           "name": "code_judge_people_user_id_users_id_fk",
           "tableFrom": "code_judge_people",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5652,22 +5048,15 @@
           "name": "code_judge_people_claim_id_claims_id_fk",
           "tableFrom": "code_judge_people",
           "tableTo": "claims",
-          "columnsFrom": [
-            "claim_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["claim_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "code_judge_people_activity_id_user_id_pk": {
-          "columns": [
-            "activity_id",
-            "user_id"
-          ],
+          "columns": ["activity_id", "user_id"],
           "name": "code_judge_people_activity_id_user_id_pk"
         }
       },
@@ -5772,19 +5161,12 @@
       "indexes": {
         "code_judgment_moves_person_unique": {
           "name": "code_judgment_moves_person_unique",
-          "columns": [
-            "submission_row_id",
-            "user_id"
-          ],
+          "columns": ["submission_row_id", "user_id"],
           "isUnique": true
         },
         "code_judgment_moves_person_idx": {
           "name": "code_judgment_moves_person_idx",
-          "columns": [
-            "activity_id",
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["activity_id", "user_id", "created_at"],
           "isUnique": false
         },
         "code_judgment_moves_others_idx": {
@@ -5805,12 +5187,8 @@
           "name": "code_judgment_moves_submission_row_id_code_judgments_submission_row_id_fk",
           "tableFrom": "code_judgment_moves",
           "tableTo": "code_judgments",
-          "columnsFrom": [
-            "submission_row_id"
-          ],
-          "columnsTo": [
-            "submission_row_id"
-          ],
+          "columnsFrom": ["submission_row_id"],
+          "columnsTo": ["submission_row_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5818,12 +5196,8 @@
           "name": "code_judgment_moves_activity_id_activities_id_fk",
           "tableFrom": "code_judgment_moves",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5831,22 +5205,15 @@
           "name": "code_judgment_moves_user_id_users_id_fk",
           "tableFrom": "code_judgment_moves",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "code_judgment_moves_submission_row_id_position_pk": {
-          "columns": [
-            "submission_row_id",
-            "position"
-          ],
+          "columns": ["submission_row_id", "position"],
           "name": "code_judgment_moves_submission_row_id_position_pk"
         }
       },
@@ -6027,45 +5394,29 @@
       "indexes": {
         "code_judgments_attempt_unique": {
           "name": "code_judgments_attempt_unique",
-          "columns": [
-            "activity_id",
-            "user_id",
-            "attempt"
-          ],
+          "columns": ["activity_id", "user_id", "attempt"],
           "isUnique": true
         },
         "code_judgments_sequence_unique": {
           "name": "code_judgments_sequence_unique",
-          "columns": [
-            "activity_id",
-            "sequence"
-          ],
+          "columns": ["activity_id", "sequence"],
           "isUnique": true
         },
         "code_judgments_ends_idx": {
           "name": "code_judgments_ends_idx",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": false,
           "where": "\"code_judgments\".\"ends\" = 1"
         },
         "code_judgments_claimed_idx": {
           "name": "code_judgments_claimed_idx",
-          "columns": [
-            "activity_id",
-            "sequence"
-          ],
+          "columns": ["activity_id", "sequence"],
           "isUnique": false,
           "where": "\"code_judgments\".\"ok\" = 1"
         },
         "code_judgments_first_idx": {
           "name": "code_judgments_first_idx",
-          "columns": [
-            "activity_id",
-            "sequence",
-            "user_id"
-          ],
+          "columns": ["activity_id", "sequence", "user_id"],
           "isUnique": false,
           "where": "\"code_judgments\".\"attempt\" = 0"
         },
@@ -6085,12 +5436,8 @@
           "name": "code_judgments_submission_row_id_redemption_submissions_id_fk",
           "tableFrom": "code_judgments",
           "tableTo": "redemption_submissions",
-          "columnsFrom": [
-            "submission_row_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["submission_row_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6098,12 +5445,8 @@
           "name": "code_judgments_activity_id_activities_id_fk",
           "tableFrom": "code_judgments",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6111,12 +5454,8 @@
           "name": "code_judgments_user_id_users_id_fk",
           "tableFrom": "code_judgments",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6172,25 +5511,17 @@
       "indexes": {
         "credit_verifications_withdrawal_unique": {
           "name": "credit_verifications_withdrawal_unique",
-          "columns": [
-            "withdrawal_id"
-          ],
+          "columns": ["withdrawal_id"],
           "isUnique": true
         },
         "credit_verifications_request_unique": {
           "name": "credit_verifications_request_unique",
-          "columns": [
-            "user_id",
-            "request_id"
-          ],
+          "columns": ["user_id", "request_id"],
           "isUnique": true
         },
         "credit_verifications_user_time_idx": {
           "name": "credit_verifications_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         }
       },
@@ -6199,12 +5530,8 @@
           "name": "credit_verifications_user_id_users_id_fk",
           "tableFrom": "credit_verifications",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6212,12 +5539,8 @@
           "name": "credit_verifications_withdrawal_id_balance_withdrawals_id_fk",
           "tableFrom": "credit_verifications",
           "tableTo": "balance_withdrawals",
-          "columnsFrom": [
-            "withdrawal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["withdrawal_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6296,18 +5619,12 @@
       "indexes": {
         "global_redemptions_user_submission_unique": {
           "name": "global_redemptions_user_submission_unique",
-          "columns": [
-            "user_id",
-            "submission_id"
-          ],
+          "columns": ["user_id", "submission_id"],
           "isUnique": true
         },
         "global_redemptions_user_time_idx": {
           "name": "global_redemptions_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         }
       },
@@ -6316,12 +5633,8 @@
           "name": "global_redemptions_user_id_users_id_fk",
           "tableFrom": "global_redemptions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6465,34 +5778,25 @@
       "indexes": {
         "judge_backend_stops_active_unique": {
           "name": "judge_backend_stops_active_unique",
-          "columns": [
-            "origin",
-            "judge_id"
-          ],
+          "columns": ["origin", "judge_id"],
           "isUnique": true,
           "where": "\"judge_backend_stops\".\"lifted_at\" IS NULL"
         },
         "judge_backend_stops_admin_idx": {
           "name": "judge_backend_stops_admin_idx",
-          "columns": [
-            "stopped_at"
-          ],
+          "columns": ["stopped_at"],
           "isUnique": false,
           "where": "\"judge_backend_stops\".\"judge_id\" = ''"
         },
         "judge_backend_stops_hongbao_idx": {
           "name": "judge_backend_stops_hongbao_idx",
-          "columns": [
-            "hongbao_stopped_at"
-          ],
+          "columns": ["hongbao_stopped_at"],
           "isUnique": false,
           "where": "\"judge_backend_stops\".\"hongbao_stopped_at\" IS NOT NULL"
         },
         "judge_backend_stops_lifted_idx": {
           "name": "judge_backend_stops_lifted_idx",
-          "columns": [
-            "lifted_at"
-          ],
+          "columns": ["lifted_at"],
           "isUnique": false,
           "where": "\"judge_backend_stops\".\"judge_id\" = '' AND \"judge_backend_stops\".\"lifted_at\" IS NOT NULL"
         }
@@ -6502,12 +5806,8 @@
           "name": "judge_backend_stops_stopped_by_user_id_users_id_fk",
           "tableFrom": "judge_backend_stops",
           "tableTo": "users",
-          "columnsFrom": [
-            "stopped_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["stopped_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6515,12 +5815,8 @@
           "name": "judge_backend_stops_hongbao_stopped_by_user_id_users_id_fk",
           "tableFrom": "judge_backend_stops",
           "tableTo": "users",
-          "columnsFrom": [
-            "hongbao_stopped_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["hongbao_stopped_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6528,12 +5824,8 @@
           "name": "judge_backend_stops_lifted_by_user_id_users_id_fk",
           "tableFrom": "judge_backend_stops",
           "tableTo": "users",
-          "columnsFrom": [
-            "lifted_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["lifted_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6632,27 +5924,17 @@
       "indexes": {
         "judge_checks_user_time_idx": {
           "name": "judge_checks_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         },
         "judge_checks_user_code_idx": {
           "name": "judge_checks_user_code_idx",
-          "columns": [
-            "user_id",
-            "fingerprint",
-            "tests_digest"
-          ],
+          "columns": ["user_id", "fingerprint", "tests_digest"],
           "isUnique": false
         },
         "judge_checks_kind_time_idx": {
           "name": "judge_checks_kind_time_idx",
-          "columns": [
-            "kind",
-            "created_at"
-          ],
+          "columns": ["kind", "created_at"],
           "isUnique": false
         }
       },
@@ -6661,12 +5943,8 @@
           "name": "judge_checks_user_id_users_id_fk",
           "tableFrom": "judge_checks",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6794,33 +6072,24 @@
       "indexes": {
         "judge_events_seq_unique": {
           "name": "judge_events_seq_unique",
-          "columns": [
-            "activity_id",
-            "seq"
-          ],
+          "columns": ["activity_id", "seq"],
           "isUnique": true
         },
         "judge_events_waiting_unique": {
           "name": "judge_events_waiting_unique",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": true,
           "where": "\"judge_events\".\"finished_at\" IS NULL"
         },
         "judge_events_items_idx": {
           "name": "judge_events_items_idx",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": false,
           "where": "\"judge_events\".\"kind\" = 'users' AND \"judge_events\".\"body_ciphertext\" IS NOT NULL"
         },
         "judge_events_finished_idx": {
           "name": "judge_events_finished_idx",
-          "columns": [
-            "finished_at"
-          ],
+          "columns": ["finished_at"],
           "isUnique": false
         }
       },
@@ -6829,22 +6098,15 @@
           "name": "judge_events_activity_id_activities_id_fk",
           "tableFrom": "judge_events",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "judge_events_activity_id_id_pk": {
-          "columns": [
-            "activity_id",
-            "id"
-          ],
+          "columns": ["activity_id", "id"],
           "name": "judge_events_activity_id_id_pk"
         }
       },
@@ -6913,9 +6175,7 @@
       "indexes": {
         "judge_features_position_idx": {
           "name": "judge_features_position_idx",
-          "columns": [
-            "position"
-          ],
+          "columns": ["position"],
           "isUnique": false
         }
       },
@@ -6924,12 +6184,8 @@
           "name": "judge_features_judge_id_judges_id_fk",
           "tableFrom": "judge_features",
           "tableTo": "judges",
-          "columnsFrom": [
-            "judge_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["judge_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6937,12 +6193,8 @@
           "name": "judge_features_created_by_users_id_fk",
           "tableFrom": "judge_features",
           "tableTo": "users",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["created_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6979,10 +6231,7 @@
       "indexes": {
         "judge_notices_due_time_idx": {
           "name": "judge_notices_due_time_idx",
-          "columns": [
-            "created_at",
-            "activity_id"
-          ],
+          "columns": ["created_at", "activity_id"],
           "isUnique": false
         }
       },
@@ -6991,12 +6240,8 @@
           "name": "judge_notices_due_submission_row_id_code_judgments_submission_row_id_fk",
           "tableFrom": "judge_notices_due",
           "tableTo": "code_judgments",
-          "columnsFrom": [
-            "submission_row_id"
-          ],
-          "columnsTo": [
-            "submission_row_id"
-          ],
+          "columnsFrom": ["submission_row_id"],
+          "columnsTo": ["submission_row_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7004,12 +6249,8 @@
           "name": "judge_notices_due_activity_id_activities_id_fk",
           "tableFrom": "judge_notices_due",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7086,10 +6327,7 @@
       "indexes": {
         "judge_run_failures_activity_time_idx": {
           "name": "judge_run_failures_activity_time_idx",
-          "columns": [
-            "activity_id",
-            "created_at"
-          ],
+          "columns": ["activity_id", "created_at"],
           "isUnique": false
         }
       },
@@ -7098,12 +6336,8 @@
           "name": "judge_run_failures_activity_id_activities_id_fk",
           "tableFrom": "judge_run_failures",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7148,12 +6382,8 @@
           "name": "judge_run_leases_user_id_users_id_fk",
           "tableFrom": "judge_run_leases",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7223,17 +6453,12 @@
       "indexes": {
         "judge_setting_changes_version_unique": {
           "name": "judge_setting_changes_version_unique",
-          "columns": [
-            "next_version"
-          ],
+          "columns": ["next_version"],
           "isUnique": true
         },
         "judge_setting_changes_time_idx": {
           "name": "judge_setting_changes_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         }
       },
@@ -7416,9 +6641,7 @@
       "indexes": {
         "judge_square_changes_time_idx": {
           "name": "judge_square_changes_time_idx",
-          "columns": [
-            "created_at"
-          ],
+          "columns": ["created_at"],
           "isUnique": false
         }
       },
@@ -7427,12 +6650,8 @@
           "name": "judge_square_changes_actor_user_id_users_id_fk",
           "tableFrom": "judge_square_changes",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7440,12 +6659,8 @@
           "name": "judge_square_changes_judge_id_judges_id_fk",
           "tableFrom": "judge_square_changes",
           "tableTo": "judges",
-          "columnsFrom": [
-            "judge_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["judge_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7510,17 +6725,12 @@
       "indexes": {
         "judge_stats_used_idx": {
           "name": "judge_stats_used_idx",
-          "columns": [
-            "hongbao",
-            "last_opened_at"
-          ],
+          "columns": ["hongbao", "last_opened_at"],
           "isUnique": false
         },
         "judge_stats_recent_idx": {
           "name": "judge_stats_recent_idx",
-          "columns": [
-            "last_opened_at"
-          ],
+          "columns": ["last_opened_at"],
           "isUnique": false
         }
       },
@@ -7529,12 +6739,8 @@
           "name": "judge_stats_judge_id_judges_id_fk",
           "tableFrom": "judge_stats",
           "tableTo": "judges",
-          "columnsFrom": [
-            "judge_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["judge_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7622,19 +6828,13 @@
       "indexes": {
         "judge_timers_next_idx": {
           "name": "judge_timers_next_idx",
-          "columns": [
-            "activity_id",
-            "due_at"
-          ],
+          "columns": ["activity_id", "due_at"],
           "isUnique": false,
           "where": "\"judge_timers\".\"enabled\" = 1"
         },
         "judge_timers_due_idx": {
           "name": "judge_timers_due_idx",
-          "columns": [
-            "due_at",
-            "activity_id"
-          ],
+          "columns": ["due_at", "activity_id"],
           "isUnique": false,
           "where": "\"judge_timers\".\"enabled\" = 1"
         }
@@ -7644,24 +6844,15 @@
           "name": "judge_timers_activity_id_activities_id_fk",
           "tableFrom": "judge_timers",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "judge_timers_activity_id_user_id_kind_key_pk": {
-          "columns": [
-            "activity_id",
-            "user_id",
-            "kind",
-            "key"
-          ],
+          "columns": ["activity_id", "user_id", "kind", "key"],
           "name": "judge_timers_activity_id_user_id_kind_key_pk"
         }
       },
@@ -7708,10 +6899,7 @@
       "indexes": {
         "judge_tries_user_time_idx": {
           "name": "judge_tries_user_time_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         }
       },
@@ -7720,12 +6908,8 @@
           "name": "judge_tries_user_id_users_id_fk",
           "tableFrom": "judge_tries",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7885,12 +7069,8 @@
           "name": "judge_usage_user_id_users_id_fk",
           "tableFrom": "judge_usage",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7898,22 +7078,15 @@
           "name": "judge_usage_activity_id_activities_id_fk",
           "tableFrom": "judge_usage",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "judge_usage_day_sandbox_id_pk": {
-          "columns": [
-            "day",
-            "sandbox_id"
-          ],
+          "columns": ["day", "sandbox_id"],
           "name": "judge_usage_day_sandbox_id_pk"
         }
       },
@@ -8023,10 +7196,7 @@
       "indexes": {
         "judge_versions_code_unique": {
           "name": "judge_versions_code_unique",
-          "columns": [
-            "judge_id",
-            "fingerprint"
-          ],
+          "columns": ["judge_id", "fingerprint"],
           "isUnique": true
         }
       },
@@ -8035,22 +7205,15 @@
           "name": "judge_versions_judge_id_judges_id_fk",
           "tableFrom": "judge_versions",
           "tableTo": "judges",
-          "columnsFrom": [
-            "judge_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["judge_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "judge_versions_judge_id_n_pk": {
-          "columns": [
-            "judge_id",
-            "n"
-          ],
+          "columns": ["judge_id", "n"],
           "name": "judge_versions_judge_id_n_pk"
         }
       },
@@ -8156,11 +7319,7 @@
       "indexes": {
         "judge_wake_moves_person_unique": {
           "name": "judge_wake_moves_person_unique",
-          "columns": [
-            "activity_id",
-            "user_id",
-            "n"
-          ],
+          "columns": ["activity_id", "user_id", "n"],
           "isUnique": true
         }
       },
@@ -8169,12 +7328,8 @@
           "name": "judge_wake_moves_activity_id_activities_id_fk",
           "tableFrom": "judge_wake_moves",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8182,12 +7337,8 @@
           "name": "judge_wake_moves_user_id_users_id_fk",
           "tableFrom": "judge_wake_moves",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8195,25 +7346,15 @@
           "name": "judge_wake_moves_wake_fk",
           "tableFrom": "judge_wake_moves",
           "tableTo": "judge_wakes",
-          "columnsFrom": [
-            "activity_id",
-            "n"
-          ],
-          "columnsTo": [
-            "activity_id",
-            "n"
-          ],
+          "columnsFrom": ["activity_id", "n"],
+          "columnsTo": ["activity_id", "n"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "judge_wake_moves_activity_id_n_position_pk": {
-          "columns": [
-            "activity_id",
-            "n",
-            "position"
-          ],
+          "columns": ["activity_id", "n", "position"],
           "name": "judge_wake_moves_activity_id_n_position_pk"
         }
       },
@@ -8396,35 +7537,25 @@
       "indexes": {
         "judge_wakes_waiting_unique": {
           "name": "judge_wakes_waiting_unique",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": true,
           "where": "\"judge_wakes\".\"ran_at\" IS NULL"
         },
         "judge_wakes_due_idx": {
           "name": "judge_wakes_due_idx",
-          "columns": [
-            "due_at",
-            "activity_id"
-          ],
+          "columns": ["due_at", "activity_id"],
           "isUnique": false,
           "where": "\"judge_wakes\".\"ran_at\" IS NULL AND \"judge_wakes\".\"failure\" IS NULL"
         },
         "judge_wakes_untold_idx": {
           "name": "judge_wakes_untold_idx",
-          "columns": [
-            "ran_at",
-            "activity_id"
-          ],
+          "columns": ["ran_at", "activity_id"],
           "isUnique": false,
           "where": "\"judge_wakes\".\"ran_at\" IS NOT NULL AND \"judge_wakes\".\"notified_at\" IS NULL"
         },
         "judge_wakes_ends_idx": {
           "name": "judge_wakes_ends_idx",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": false,
           "where": "\"judge_wakes\".\"ends\" = 1"
         }
@@ -8434,22 +7565,15 @@
           "name": "judge_wakes_activity_id_activities_id_fk",
           "tableFrom": "judge_wakes",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "judge_wakes_activity_id_n_pk": {
-          "columns": [
-            "activity_id",
-            "n"
-          ],
+          "columns": ["activity_id", "n"],
           "name": "judge_wakes_activity_id_n_pk"
         }
       },
@@ -8583,10 +7707,7 @@
       "indexes": {
         "judges_author_idx": {
           "name": "judges_author_idx",
-          "columns": [
-            "author_id",
-            "updated_at"
-          ],
+          "columns": ["author_id", "updated_at"],
           "isUnique": false
         }
       },
@@ -8595,12 +7716,8 @@
           "name": "judges_author_id_users_id_fk",
           "tableFrom": "judges",
           "tableTo": "users",
-          "columnsFrom": [
-            "author_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["author_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8608,12 +7725,8 @@
           "name": "judges_based_on_judge_id_judges_id_fk",
           "tableFrom": "judges",
           "tableTo": "judges",
-          "columnsFrom": [
-            "based_on_judge_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["based_on_judge_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8621,12 +7734,8 @@
           "name": "judges_taken_down_by_users_id_fk",
           "tableFrom": "judges",
           "tableTo": "users",
-          "columnsFrom": [
-            "taken_down_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["taken_down_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8725,9 +7834,7 @@
       "indexes": {
         "merchant_client_ids_merchant_idx": {
           "name": "merchant_client_ids_merchant_idx",
-          "columns": [
-            "merchant_id"
-          ],
+          "columns": ["merchant_id"],
           "isUnique": false
         }
       },
@@ -8736,12 +7843,8 @@
           "name": "merchant_client_ids_merchant_id_merchants_id_fk",
           "tableFrom": "merchant_client_ids",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8827,10 +7930,7 @@
       "indexes": {
         "merchant_config_changes_request_unique": {
           "name": "merchant_config_changes_request_unique",
-          "columns": [
-            "merchant_id",
-            "request_id"
-          ],
+          "columns": ["merchant_id", "request_id"],
           "isUnique": true
         }
       },
@@ -8839,12 +7939,8 @@
           "name": "merchant_config_changes_merchant_id_merchants_id_fk",
           "tableFrom": "merchant_config_changes",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8852,12 +7948,8 @@
           "name": "merchant_config_changes_task_id_payment_tasks_id_fk",
           "tableFrom": "merchant_config_changes",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8966,10 +8058,7 @@
       "indexes": {
         "merchant_credentials_version_unique": {
           "name": "merchant_credentials_version_unique",
-          "columns": [
-            "merchant_id",
-            "version"
-          ],
+          "columns": ["merchant_id", "version"],
           "isUnique": true
         }
       },
@@ -8978,12 +8067,8 @@
           "name": "merchant_credentials_merchant_id_merchants_id_fk",
           "tableFrom": "merchant_credentials",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9174,50 +8259,35 @@
       "indexes": {
         "merchants_client_unique": {
           "name": "merchants_client_unique",
-          "columns": [
-            "client_id"
-          ],
+          "columns": ["client_id"],
           "isUnique": true
         },
         "merchants_funds_wait_idx": {
           "name": "merchants_funds_wait_idx",
-          "columns": [
-            "funds_wait_since"
-          ],
+          "columns": ["funds_wait_since"],
           "isUnique": false,
           "where": "\"merchants\".\"funds_wait_since\" IS NOT NULL"
         },
         "merchants_author_current_unique": {
           "name": "merchants_author_current_unique",
-          "columns": [
-            "author_id"
-          ],
+          "columns": ["author_id"],
           "isUnique": true,
           "where": "\"merchants\".\"usage_status\" = 'current' AND \"merchants\".\"kind\" = 'author'"
         },
         "merchants_platform_current_unique": {
           "name": "merchants_platform_current_unique",
-          "columns": [
-            "kind"
-          ],
+          "columns": ["kind"],
           "isUnique": true,
           "where": "\"merchants\".\"usage_status\" = 'current' AND \"merchants\".\"kind\" = 'platform'"
         },
         "merchants_author_request_unique": {
           "name": "merchants_author_request_unique",
-          "columns": [
-            "author_id",
-            "request_id"
-          ],
+          "columns": ["author_id", "request_id"],
           "isUnique": true
         },
         "merchants_author_created_idx": {
           "name": "merchants_author_created_idx",
-          "columns": [
-            "author_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["author_id", "created_at", "id"],
           "isUnique": false
         }
       },
@@ -9226,12 +8296,8 @@
           "name": "merchants_author_id_users_id_fk",
           "tableFrom": "merchants",
           "tableTo": "users",
-          "columnsFrom": [
-            "author_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["author_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9385,49 +8451,35 @@
       "indexes": {
         "mini_permits_token_unique": {
           "name": "mini_permits_token_unique",
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "isUnique": true
         },
         "mini_permits_user_idx": {
           "name": "mini_permits_user_idx",
-          "columns": [
-            "user_id",
-            "state",
-            "expires_at"
-          ],
+          "columns": ["user_id", "state", "expires_at"],
           "isUnique": false
         },
         "mini_permits_notice_idx": {
           "name": "mini_permits_notice_idx",
-          "columns": [
-            "notice_id"
-          ],
+          "columns": ["notice_id"],
           "isUnique": false,
           "where": "\"mini_permits\".\"notice_id\" IS NOT NULL"
         },
         "mini_permits_reserved_idx": {
           "name": "mini_permits_reserved_idx",
-          "columns": [
-            "reserved_for"
-          ],
+          "columns": ["reserved_for"],
           "isUnique": false,
           "where": "\"mini_permits\".\"state\" = 'ready'"
         },
         "mini_permits_held_idx": {
           "name": "mini_permits_held_idx",
-          "columns": [
-            "updated_at"
-          ],
+          "columns": ["updated_at"],
           "isUnique": false,
           "where": "\"mini_permits\".\"state\" = 'sending'"
         },
         "mini_permits_expires_idx": {
           "name": "mini_permits_expires_idx",
-          "columns": [
-            "expires_at"
-          ],
+          "columns": ["expires_at"],
           "isUnique": false
         }
       },
@@ -9436,12 +8488,8 @@
           "name": "mini_permits_user_id_users_id_fk",
           "tableFrom": "mini_permits",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9521,12 +8569,8 @@
           "name": "mini_settings_updated_by_users_id_fk",
           "tableFrom": "mini_settings",
           "tableTo": "users",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["updated_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9609,12 +8653,8 @@
           "name": "notice_settings_updated_by_users_id_fk",
           "tableFrom": "notice_settings",
           "tableTo": "users",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["updated_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9666,22 +8706,15 @@
           "name": "notification_settings_user_id_users_id_fk",
           "tableFrom": "notification_settings",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "notification_settings_user_id_category_pk": {
-          "columns": [
-            "user_id",
-            "category"
-          ],
+          "columns": ["user_id", "category"],
           "name": "notification_settings_user_id_category_pk"
         }
       },
@@ -9794,40 +8827,27 @@
       "indexes": {
         "notifications_dedupe_key_unique": {
           "name": "notifications_dedupe_key_unique",
-          "columns": [
-            "dedupe_key"
-          ],
+          "columns": ["dedupe_key"],
           "isUnique": true
         },
         "notifications_user_created_idx": {
           "name": "notifications_user_created_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         },
         "notifications_status_updated_idx": {
           "name": "notifications_status_updated_idx",
-          "columns": [
-            "status",
-            "updated_at"
-          ],
+          "columns": ["status", "updated_at"],
           "isUnique": false
         },
         "notifications_created_idx": {
           "name": "notifications_created_idx",
-          "columns": [
-            "created_at"
-          ],
+          "columns": ["created_at"],
           "isUnique": false
         },
         "notifications_channel_sent_idx": {
           "name": "notifications_channel_sent_idx",
-          "columns": [
-            "channel",
-            "sent_at"
-          ],
+          "columns": ["channel", "sent_at"],
           "isUnique": false
         }
       },
@@ -9836,12 +8856,8 @@
           "name": "notifications_user_id_users_id_fk",
           "tableFrom": "notifications",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9892,9 +8908,7 @@
       "indexes": {
         "oauth_attempts_expires_at_idx": {
           "name": "oauth_attempts_expires_at_idx",
-          "columns": [
-            "expires_at"
-          ],
+          "columns": ["expires_at"],
           "isUnique": false
         }
       },
@@ -9939,9 +8953,7 @@
       "indexes": {
         "opening_watchers_user_idx": {
           "name": "opening_watchers_user_idx",
-          "columns": [
-            "user_id"
-          ],
+          "columns": ["user_id"],
           "isUnique": false
         }
       },
@@ -9950,12 +8962,8 @@
           "name": "opening_watchers_activity_id_activities_id_fk",
           "tableFrom": "opening_watchers",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -9963,22 +8971,15 @@
           "name": "opening_watchers_user_id_users_id_fk",
           "tableFrom": "opening_watchers",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "opening_watchers_activity_id_user_id_pk": {
-          "columns": [
-            "activity_id",
-            "user_id"
-          ],
+          "columns": ["activity_id", "user_id"],
           "name": "opening_watchers_activity_id_user_id_pk"
         }
       },
@@ -10055,10 +9056,7 @@
       "indexes": {
         "payment_acceptances_business_unique": {
           "name": "payment_acceptances_business_unique",
-          "columns": [
-            "client_id",
-            "business_no"
-          ],
+          "columns": ["client_id", "business_no"],
           "isUnique": true
         }
       },
@@ -10067,12 +9065,8 @@
           "name": "payment_acceptances_merchant_id_merchants_id_fk",
           "tableFrom": "payment_acceptances",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10214,10 +9208,7 @@
       "indexes": {
         "payment_attempts_task_time_idx": {
           "name": "payment_attempts_task_time_idx",
-          "columns": [
-            "task_id",
-            "started_at"
-          ],
+          "columns": ["task_id", "started_at"],
           "isUnique": false
         }
       },
@@ -10226,12 +9217,8 @@
           "name": "payment_attempts_task_id_payment_tasks_id_fk",
           "tableFrom": "payment_attempts",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10347,10 +9334,7 @@
       "indexes": {
         "payment_duplicate_probes_due_idx": {
           "name": "payment_duplicate_probes_due_idx",
-          "columns": [
-            "status",
-            "next_run_at"
-          ],
+          "columns": ["status", "next_run_at"],
           "isUnique": false
         }
       },
@@ -10359,12 +9343,8 @@
           "name": "payment_duplicate_probes_task_id_payment_tasks_id_fk",
           "tableFrom": "payment_duplicate_probes",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10466,10 +9446,7 @@
       "indexes": {
         "payment_identity_corrections_version_unique": {
           "name": "payment_identity_corrections_version_unique",
-          "columns": [
-            "task_id",
-            "version"
-          ],
+          "columns": ["task_id", "version"],
           "isUnique": true
         }
       },
@@ -10478,12 +9455,8 @@
           "name": "payment_identity_corrections_task_id_payment_tasks_id_fk",
           "tableFrom": "payment_identity_corrections",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10527,17 +9500,12 @@
       "indexes": {
         "payment_outbox_task_unique": {
           "name": "payment_outbox_task_unique",
-          "columns": [
-            "task_id"
-          ],
+          "columns": ["task_id"],
           "isUnique": true
         },
         "payment_outbox_delivery_idx": {
           "name": "payment_outbox_delivery_idx",
-          "columns": [
-            "delivered_at",
-            "created_at"
-          ],
+          "columns": ["delivered_at", "created_at"],
           "isUnique": false
         }
       },
@@ -10546,12 +9514,8 @@
           "name": "payment_outbox_task_id_payment_tasks_id_fk",
           "tableFrom": "payment_outbox",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10629,12 +9593,8 @@
           "name": "payment_retry_grants_task_id_payment_tasks_id_fk",
           "tableFrom": "payment_retry_grants",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10952,126 +9912,82 @@
       "indexes": {
         "payment_tasks_claim_current_unique": {
           "name": "payment_tasks_claim_current_unique",
-          "columns": [
-            "claim_id"
-          ],
+          "columns": ["claim_id"],
           "isUnique": true,
           "where": "\"payment_tasks\".\"superseded_at\" IS NULL"
         },
         "payment_tasks_claim_idx": {
           "name": "payment_tasks_claim_idx",
-          "columns": [
-            "claim_id"
-          ],
+          "columns": ["claim_id"],
           "isUnique": false
         },
         "payment_tasks_conversion_unique": {
           "name": "payment_tasks_conversion_unique",
-          "columns": [
-            "conversion_id"
-          ],
+          "columns": ["conversion_id"],
           "isUnique": true,
           "where": "\"payment_tasks\".\"conversion_id\" IS NOT NULL"
         },
         "payment_tasks_acceptance_unique": {
           "name": "payment_tasks_acceptance_unique",
-          "columns": [
-            "acceptance_id"
-          ],
+          "columns": ["acceptance_id"],
           "isUnique": true
         },
         "payment_tasks_withdrawal_unique": {
           "name": "payment_tasks_withdrawal_unique",
-          "columns": [
-            "withdrawal_id"
-          ],
+          "columns": ["withdrawal_id"],
           "isUnique": true
         },
         "payment_tasks_business_unique": {
           "name": "payment_tasks_business_unique",
-          "columns": [
-            "client_id",
-            "business_no"
-          ],
+          "columns": ["client_id", "business_no"],
           "isUnique": true
         },
         "payment_tasks_due_idx": {
           "name": "payment_tasks_due_idx",
-          "columns": [
-            "status",
-            "next_run_at"
-          ],
+          "columns": ["status", "next_run_at"],
           "isUnique": false
         },
         "payment_tasks_external_order_idx": {
           "name": "payment_tasks_external_order_idx",
-          "columns": [
-            "external_order_id"
-          ],
+          "columns": ["external_order_id"],
           "isUnique": false,
           "where": "\"payment_tasks\".\"external_order_id\" IS NOT NULL"
         },
         "payment_tasks_merchant_active_order_idx": {
           "name": "payment_tasks_merchant_active_order_idx",
-          "columns": [
-            "merchant_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["merchant_id", "created_at", "id"],
           "isUnique": false,
           "where": "\"payment_tasks\".\"status\" IN ('pending','waiting','reconciling','sending')"
         },
         "payment_tasks_merchant_open_client_idx": {
           "name": "payment_tasks_merchant_open_client_idx",
-          "columns": [
-            "merchant_id",
-            "client_id"
-          ],
+          "columns": ["merchant_id", "client_id"],
           "isUnique": false,
           "where": "\"payment_tasks\".\"status\" NOT IN ('confirmed','failed')"
         },
         "payment_tasks_merchant_time_idx": {
           "name": "payment_tasks_merchant_time_idx",
-          "columns": [
-            "merchant_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["merchant_id", "created_at", "id"],
           "isUnique": false
         },
         "payment_tasks_admin_time_idx": {
           "name": "payment_tasks_admin_time_idx",
-          "columns": [
-            "\"created_at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["\"created_at\" DESC", "\"id\" DESC"],
           "isUnique": false
         },
         "payment_tasks_admin_status_time_idx": {
           "name": "payment_tasks_admin_status_time_idx",
-          "columns": [
-            "status",
-            "\"created_at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["status", "\"created_at\" DESC", "\"id\" DESC"],
           "isUnique": false
         },
         "payment_tasks_admin_mode_status_time_idx": {
           "name": "payment_tasks_admin_mode_status_time_idx",
-          "columns": [
-            "mode",
-            "status",
-            "\"created_at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["mode", "status", "\"created_at\" DESC", "\"id\" DESC"],
           "isUnique": false
         },
         "payment_tasks_recipient_status_idx": {
           "name": "payment_tasks_recipient_status_idx",
-          "columns": [
-            "recipient_id",
-            "status"
-          ],
+          "columns": ["recipient_id", "status"],
           "isUnique": false
         }
       },
@@ -11080,12 +9996,8 @@
           "name": "payment_tasks_claim_id_claims_id_fk",
           "tableFrom": "payment_tasks",
           "tableTo": "claims",
-          "columnsFrom": [
-            "claim_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["claim_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11093,12 +10005,8 @@
           "name": "payment_tasks_acceptance_id_payment_acceptances_id_fk",
           "tableFrom": "payment_tasks",
           "tableTo": "payment_acceptances",
-          "columnsFrom": [
-            "acceptance_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["acceptance_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11106,12 +10014,8 @@
           "name": "payment_tasks_withdrawal_id_balance_withdrawals_id_fk",
           "tableFrom": "payment_tasks",
           "tableTo": "balance_withdrawals",
-          "columnsFrom": [
-            "withdrawal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["withdrawal_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11119,12 +10023,8 @@
           "name": "payment_tasks_conversion_id_claim_conversions_id_fk",
           "tableFrom": "payment_tasks",
           "tableTo": "claim_conversions",
-          "columnsFrom": [
-            "conversion_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["conversion_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11132,12 +10032,8 @@
           "name": "payment_tasks_merchant_id_merchants_id_fk",
           "tableFrom": "payment_tasks",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11215,12 +10111,8 @@
           "name": "payment_username_corrections_task_id_payment_tasks_id_fk",
           "tableFrom": "payment_username_corrections",
           "tableTo": "payment_tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11285,12 +10177,8 @@
           "name": "personal_token_settings_updated_by_users_id_fk",
           "tableFrom": "personal_token_settings",
           "tableTo": "users",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["updated_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11403,25 +10291,17 @@
       "indexes": {
         "personal_tokens_token_unique": {
           "name": "personal_tokens_token_unique",
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "isUnique": true
         },
         "personal_tokens_user_idx": {
           "name": "personal_tokens_user_idx",
-          "columns": [
-            "user_id",
-            "created_at"
-          ],
+          "columns": ["user_id", "created_at"],
           "isUnique": false
         },
         "personal_tokens_admin_stopped_idx": {
           "name": "personal_tokens_admin_stopped_idx",
-          "columns": [
-            "revoked_at",
-            "id"
-          ],
+          "columns": ["revoked_at", "id"],
           "isUnique": false,
           "where": "\"personal_tokens\".\"revoked_by_user_id\" IS NOT NULL"
         }
@@ -11431,12 +10311,8 @@
           "name": "personal_tokens_user_id_users_id_fk",
           "tableFrom": "personal_tokens",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11444,12 +10320,8 @@
           "name": "personal_tokens_revoked_by_user_id_users_id_fk",
           "tableFrom": "personal_tokens",
           "tableTo": "users",
-          "columnsFrom": [
-            "revoked_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["revoked_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11512,17 +10384,12 @@
       "indexes": {
         "platform_control_changes_version_unique": {
           "name": "platform_control_changes_version_unique",
-          "columns": [
-            "next_version"
-          ],
+          "columns": ["next_version"],
           "isUnique": true
         },
         "platform_control_changes_time_idx": {
           "name": "platform_control_changes_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         }
       },
@@ -11531,12 +10398,8 @@
           "name": "platform_control_changes_actor_user_id_users_id_fk",
           "tableFrom": "platform_control_changes",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11678,17 +10541,12 @@
       "indexes": {
         "points_calls_system_time_idx": {
           "name": "points_calls_system_time_idx",
-          "columns": [
-            "system_id",
-            "at"
-          ],
+          "columns": ["system_id", "at"],
           "isUnique": false
         },
         "points_calls_time_idx": {
           "name": "points_calls_time_idx",
-          "columns": [
-            "at"
-          ],
+          "columns": ["at"],
           "isUnique": false
         }
       },
@@ -11697,12 +10555,8 @@
           "name": "points_calls_system_id_points_systems_id_fk",
           "tableFrom": "points_calls",
           "tableTo": "points_systems",
-          "columnsFrom": [
-            "system_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["system_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11774,17 +10628,12 @@
       "indexes": {
         "points_copy_changes_system_idx": {
           "name": "points_copy_changes_system_idx",
-          "columns": [
-            "system_id",
-            "created_at"
-          ],
+          "columns": ["system_id", "created_at"],
           "isUnique": false
         },
         "points_copy_changes_unseen_idx": {
           "name": "points_copy_changes_unseen_idx",
-          "columns": [
-            "created_at"
-          ],
+          "columns": ["created_at"],
           "isUnique": false,
           "where": "\"points_copy_changes\".\"seen_at\" IS NULL"
         }
@@ -11794,12 +10643,8 @@
           "name": "points_copy_changes_system_id_points_systems_id_fk",
           "tableFrom": "points_copy_changes",
           "tableTo": "points_systems",
-          "columnsFrom": [
-            "system_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["system_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11807,12 +10652,8 @@
           "name": "points_copy_changes_actor_id_users_id_fk",
           "tableFrom": "points_copy_changes",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11877,19 +10718,12 @@
       "indexes": {
         "points_events_system_time_idx": {
           "name": "points_events_system_time_idx",
-          "columns": [
-            "system_id",
-            "\"at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["system_id", "\"at\" DESC", "\"id\" DESC"],
           "isUnique": false
         },
         "points_events_admin_time_idx": {
           "name": "points_events_admin_time_idx",
-          "columns": [
-            "at",
-            "id"
-          ],
+          "columns": ["at", "id"],
           "isUnique": false,
           "where": "\"points_events\".\"actor\" = 'admin'"
         }
@@ -11899,12 +10733,8 @@
           "name": "points_events_system_id_points_systems_id_fk",
           "tableFrom": "points_events",
           "tableTo": "points_systems",
-          "columnsFrom": [
-            "system_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["system_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11912,12 +10742,8 @@
           "name": "points_events_actor_id_users_id_fk",
           "tableFrom": "points_events",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12018,19 +10844,13 @@
       "indexes": {
         "points_keys_owner_unique": {
           "name": "points_keys_owner_unique",
-          "columns": [
-            "system_id",
-            "author_id"
-          ],
+          "columns": ["system_id", "author_id"],
           "isUnique": true,
           "where": "\"points_keys\".\"removed_at\" IS NULL"
         },
         "points_keys_author_idx": {
           "name": "points_keys_author_idx",
-          "columns": [
-            "author_id",
-            "created_at"
-          ],
+          "columns": ["author_id", "created_at"],
           "isUnique": false
         }
       },
@@ -12039,12 +10859,8 @@
           "name": "points_keys_system_id_points_systems_id_fk",
           "tableFrom": "points_keys",
           "tableTo": "points_systems",
-          "columnsFrom": [
-            "system_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["system_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12052,12 +10868,8 @@
           "name": "points_keys_author_id_users_id_fk",
           "tableFrom": "points_keys",
           "tableTo": "users",
-          "columnsFrom": [
-            "author_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["author_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12245,74 +11057,48 @@
       "indexes": {
         "points_payments_claim_unique": {
           "name": "points_payments_claim_unique",
-          "columns": [
-            "claim_id"
-          ],
+          "columns": ["claim_id"],
           "isUnique": true
         },
         "points_payments_trade_unique": {
           "name": "points_payments_trade_unique",
-          "columns": [
-            "out_trade_no"
-          ],
+          "columns": ["out_trade_no"],
           "isUnique": true
         },
         "points_payments_due_idx": {
           "name": "points_payments_due_idx",
-          "columns": [
-            "next_run_at"
-          ],
+          "columns": ["next_run_at"],
           "isUnique": false,
           "where": "\"points_payments\".\"next_run_at\" IS NOT NULL"
         },
         "points_payments_activity_idx": {
           "name": "points_payments_activity_idx",
-          "columns": [
-            "activity_id",
-            "status",
-            "updated_at"
-          ],
+          "columns": ["activity_id", "status", "updated_at"],
           "isUnique": false
         },
         "points_payments_system_idx": {
           "name": "points_payments_system_idx",
-          "columns": [
-            "system_id",
-            "status",
-            "updated_at"
-          ],
+          "columns": ["system_id", "status", "updated_at"],
           "isUnique": false
         },
         "points_payments_author_idx": {
           "name": "points_payments_author_idx",
-          "columns": [
-            "author_id",
-            "created_at"
-          ],
+          "columns": ["author_id", "created_at"],
           "isUnique": false
         },
         "points_payments_status_lease_idx": {
           "name": "points_payments_status_lease_idx",
-          "columns": [
-            "status",
-            "lease_until"
-          ],
+          "columns": ["status", "lease_until"],
           "isUnique": false
         },
         "points_payments_recipient_idx": {
           "name": "points_payments_recipient_idx",
-          "columns": [
-            "system_id",
-            "recipient_external_id",
-            "updated_at"
-          ],
+          "columns": ["system_id", "recipient_external_id", "updated_at"],
           "isUnique": false
         },
         "points_payments_trade_no_idx": {
           "name": "points_payments_trade_no_idx",
-          "columns": [
-            "trade_no"
-          ],
+          "columns": ["trade_no"],
           "isUnique": false,
           "where": "\"points_payments\".\"trade_no\" IS NOT NULL"
         }
@@ -12322,12 +11108,8 @@
           "name": "points_payments_claim_id_claims_id_fk",
           "tableFrom": "points_payments",
           "tableTo": "claims",
-          "columnsFrom": [
-            "claim_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["claim_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12335,12 +11117,8 @@
           "name": "points_payments_activity_id_activities_id_fk",
           "tableFrom": "points_payments",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12348,12 +11126,8 @@
           "name": "points_payments_system_id_points_systems_id_fk",
           "tableFrom": "points_payments",
           "tableTo": "points_systems",
-          "columnsFrom": [
-            "system_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["system_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12361,12 +11135,8 @@
           "name": "points_payments_author_id_users_id_fk",
           "tableFrom": "points_payments",
           "tableTo": "users",
-          "columnsFrom": [
-            "author_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["author_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12374,12 +11144,8 @@
           "name": "points_payments_recipient_user_id_users_id_fk",
           "tableFrom": "points_payments",
           "tableTo": "users",
-          "columnsFrom": [
-            "recipient_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipient_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12471,10 +11237,7 @@
       "indexes": {
         "points_self_tests_system_idx": {
           "name": "points_self_tests_system_idx",
-          "columns": [
-            "system_id",
-            "started_at"
-          ],
+          "columns": ["system_id", "started_at"],
           "isUnique": false
         }
       },
@@ -12483,12 +11246,8 @@
           "name": "points_self_tests_system_id_points_systems_id_fk",
           "tableFrom": "points_self_tests",
           "tableTo": "points_systems",
-          "columnsFrom": [
-            "system_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["system_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12496,12 +11255,8 @@
           "name": "points_self_tests_started_by_users_id_fk",
           "tableFrom": "points_self_tests",
           "tableTo": "users",
-          "columnsFrom": [
-            "started_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["started_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12557,12 +11312,8 @@
           "name": "points_settings_updated_by_users_id_fk",
           "tableFrom": "points_settings",
           "tableTo": "users",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["updated_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12868,25 +11619,17 @@
       "indexes": {
         "points_systems_owner_idx": {
           "name": "points_systems_owner_idx",
-          "columns": [
-            "owner_id",
-            "created_at"
-          ],
+          "columns": ["owner_id", "created_at"],
           "isUnique": false
         },
         "points_systems_status_idx": {
           "name": "points_systems_status_idx",
-          "columns": [
-            "status",
-            "updated_at"
-          ],
+          "columns": ["status", "updated_at"],
           "isUnique": false
         },
         "points_systems_name_unique": {
           "name": "points_systems_name_unique",
-          "columns": [
-            "lower(\"name\")"
-          ],
+          "columns": ["lower(\"name\")"],
           "isUnique": true,
           "where": "\"points_systems\".\"status\" <> 'retired'"
         }
@@ -12896,12 +11639,8 @@
           "name": "points_systems_owner_id_users_id_fk",
           "tableFrom": "points_systems",
           "tableTo": "users",
-          "columnsFrom": [
-            "owner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12909,12 +11648,8 @@
           "name": "points_systems_reviewed_by_users_id_fk",
           "tableFrom": "points_systems",
           "tableTo": "users",
-          "columnsFrom": [
-            "reviewed_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["reviewed_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13010,10 +11745,7 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "rank_snapshots_board_range_pk": {
-          "columns": [
-            "board",
-            "range"
-          ],
+          "columns": ["board", "range"],
           "name": "rank_snapshots_board_range_pk"
         }
       },
@@ -13127,29 +11859,17 @@
       "indexes": {
         "redemption_submissions_user_key_unique": {
           "name": "redemption_submissions_user_key_unique",
-          "columns": [
-            "user_id",
-            "submission_id"
-          ],
+          "columns": ["user_id", "submission_id"],
           "isUnique": true
         },
         "redemption_submissions_rate_idx": {
           "name": "redemption_submissions_rate_idx",
-          "columns": [
-            "activity_id",
-            "user_id",
-            "validated_at"
-          ],
+          "columns": ["activity_id", "user_id", "validated_at"],
           "isUnique": false
         },
         "redemption_submissions_pending_idx": {
           "name": "redemption_submissions_pending_idx",
-          "columns": [
-            "outcome",
-            "activity_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["outcome", "activity_id", "created_at", "id"],
           "isUnique": false
         },
         "redemption_submissions_solved_idx": {
@@ -13169,12 +11889,8 @@
           "name": "redemption_submissions_activity_id_activities_id_fk",
           "tableFrom": "redemption_submissions",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13182,12 +11898,8 @@
           "name": "redemption_submissions_user_id_users_id_fk",
           "tableFrom": "redemption_submissions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13195,12 +11907,8 @@
           "name": "redemption_submissions_matched_password_id_activity_passwords_id_fk",
           "tableFrom": "redemption_submissions",
           "tableTo": "activity_passwords",
-          "columnsFrom": [
-            "matched_password_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["matched_password_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13208,12 +11916,8 @@
           "name": "redemption_submissions_claim_id_claims_id_fk",
           "tableFrom": "redemption_submissions",
           "tableTo": "claims",
-          "columnsFrom": [
-            "claim_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["claim_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13221,12 +11925,8 @@
           "name": "redemption_submissions_registration_id_activity_registrations_id_fk",
           "tableFrom": "redemption_submissions",
           "tableTo": "activity_registrations",
-          "columnsFrom": [
-            "registration_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["registration_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13292,10 +11992,7 @@
       "indexes": {
         "text_inventory_activity_position_unique": {
           "name": "text_inventory_activity_position_unique",
-          "columns": [
-            "activity_id",
-            "position"
-          ],
+          "columns": ["activity_id", "position"],
           "isUnique": true
         }
       },
@@ -13304,22 +12001,15 @@
           "name": "reward_inventory_activity_id_activities_id_fk",
           "tableFrom": "reward_inventory",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "reward_inventory_activity_id_id_pk": {
-          "columns": [
-            "activity_id",
-            "id"
-          ],
+          "columns": ["activity_id", "id"],
           "name": "reward_inventory_activity_id_id_pk"
         }
       },
@@ -13387,9 +12077,7 @@
       "indexes": {
         "roadmap_changes_time_idx": {
           "name": "roadmap_changes_time_idx",
-          "columns": [
-            "created_at"
-          ],
+          "columns": ["created_at"],
           "isUnique": false
         }
       },
@@ -13398,12 +12086,8 @@
           "name": "roadmap_changes_actor_user_id_users_id_fk",
           "tableFrom": "roadmap_changes",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13411,12 +12095,8 @@
           "name": "roadmap_changes_item_id_roadmap_items_id_fk",
           "tableFrom": "roadmap_changes",
           "tableTo": "roadmap_items",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13526,27 +12206,17 @@
       "indexes": {
         "roadmap_items_hot_idx": {
           "name": "roadmap_items_hot_idx",
-          "columns": [
-            "status",
-            "votes",
-            "created_at"
-          ],
+          "columns": ["status", "votes", "created_at"],
           "isUnique": false
         },
         "roadmap_items_new_idx": {
           "name": "roadmap_items_new_idx",
-          "columns": [
-            "status",
-            "created_at"
-          ],
+          "columns": ["status", "created_at"],
           "isUnique": false
         },
         "roadmap_items_done_idx": {
           "name": "roadmap_items_done_idx",
-          "columns": [
-            "status",
-            "done_at"
-          ],
+          "columns": ["status", "done_at"],
           "isUnique": false
         }
       },
@@ -13555,12 +12225,8 @@
           "name": "roadmap_items_author_id_users_id_fk",
           "tableFrom": "roadmap_items",
           "tableTo": "users",
-          "columnsFrom": [
-            "author_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["author_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13568,12 +12234,8 @@
           "name": "roadmap_items_merged_into_roadmap_items_id_fk",
           "tableFrom": "roadmap_items",
           "tableTo": "roadmap_items",
-          "columnsFrom": [
-            "merged_into"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merged_into"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13622,10 +12284,7 @@
       "indexes": {
         "roadmap_notes_item_idx": {
           "name": "roadmap_notes_item_idx",
-          "columns": [
-            "item_id",
-            "created_at"
-          ],
+          "columns": ["item_id", "created_at"],
           "isUnique": false
         }
       },
@@ -13634,12 +12293,8 @@
           "name": "roadmap_notes_item_id_roadmap_items_id_fk",
           "tableFrom": "roadmap_notes",
           "tableTo": "roadmap_items",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13684,12 +12339,8 @@
           "name": "roadmap_votes_item_id_roadmap_items_id_fk",
           "tableFrom": "roadmap_votes",
           "tableTo": "roadmap_items",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13697,22 +12348,15 @@
           "name": "roadmap_votes_user_id_users_id_fk",
           "tableFrom": "roadmap_votes",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "roadmap_votes_item_id_user_id_pk": {
-          "columns": [
-            "item_id",
-            "user_id"
-          ],
+          "columns": ["item_id", "user_id"],
           "name": "roadmap_votes_item_id_user_id_pk"
         }
       },
@@ -13768,16 +12412,12 @@
       "indexes": {
         "sessions_user_id_idx": {
           "name": "sessions_user_id_idx",
-          "columns": [
-            "user_id"
-          ],
+          "columns": ["user_id"],
           "isUnique": false
         },
         "sessions_expires_at_idx": {
           "name": "sessions_expires_at_idx",
-          "columns": [
-            "expires_at"
-          ],
+          "columns": ["expires_at"],
           "isUnique": false
         }
       },
@@ -13786,12 +12426,8 @@
           "name": "sessions_user_id_users_id_fk",
           "tableFrom": "sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -13863,11 +12499,7 @@
       "indexes": {
         "setting_changes_kind_time_idx": {
           "name": "setting_changes_kind_time_idx",
-          "columns": [
-            "kind",
-            "created_at",
-            "id"
-          ],
+          "columns": ["kind", "created_at", "id"],
           "isUnique": false
         }
       },
@@ -13919,11 +12551,7 @@
       "indexes": {
         "share_quota_pack_uses_pack_idx": {
           "name": "share_quota_pack_uses_pack_idx",
-          "columns": [
-            "pack_id",
-            "units",
-            "returned"
-          ],
+          "columns": ["pack_id", "units", "returned"],
           "isUnique": false
         }
       },
@@ -13932,12 +12560,8 @@
           "name": "share_quota_pack_uses_use_id_share_quota_uses_id_fk",
           "tableFrom": "share_quota_pack_uses",
           "tableTo": "share_quota_uses",
-          "columnsFrom": [
-            "use_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["use_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13945,22 +12569,15 @@
           "name": "share_quota_pack_uses_pack_id_share_quota_packs_id_fk",
           "tableFrom": "share_quota_pack_uses",
           "tableTo": "share_quota_packs",
-          "columnsFrom": [
-            "pack_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["pack_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "share_quota_pack_uses_use_id_seq_pk": {
-          "columns": [
-            "use_id",
-            "seq"
-          ],
+          "columns": ["use_id", "seq"],
           "name": "share_quota_pack_uses_use_id_seq_pk"
         }
       },
@@ -14028,17 +12645,12 @@
       "indexes": {
         "share_quota_packs_transfer_unique": {
           "name": "share_quota_packs_transfer_unique",
-          "columns": [
-            "transfer_id"
-          ],
+          "columns": ["transfer_id"],
           "isUnique": true
         },
         "share_quota_packs_user_idx": {
           "name": "share_quota_packs_user_idx",
-          "columns": [
-            "user_id",
-            "expires_at"
-          ],
+          "columns": ["user_id", "expires_at"],
           "isUnique": false
         }
       },
@@ -14047,12 +12659,8 @@
           "name": "share_quota_packs_user_id_users_id_fk",
           "tableFrom": "share_quota_packs",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14060,12 +12668,8 @@
           "name": "share_quota_packs_transfer_id_balance_transfers_id_fk",
           "tableFrom": "share_quota_packs",
           "tableTo": "balance_transfers",
-          "columnsFrom": [
-            "transfer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["transfer_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14135,17 +12739,12 @@
       "indexes": {
         "share_quota_setting_changes_version_unique": {
           "name": "share_quota_setting_changes_version_unique",
-          "columns": [
-            "next_version"
-          ],
+          "columns": ["next_version"],
           "isUnique": true
         },
         "share_quota_setting_changes_time_idx": {
           "name": "share_quota_setting_changes_time_idx",
-          "columns": [
-            "created_at",
-            "id"
-          ],
+          "columns": ["created_at", "id"],
           "isUnique": false
         }
       },
@@ -14371,25 +12970,19 @@
       "indexes": {
         "share_quota_uses_activity_unique": {
           "name": "share_quota_uses_activity_unique",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": true,
           "where": "\"share_quota_uses\".\"raise_id\" IS NULL AND \"share_quota_uses\".\"released_at\" IS NULL"
         },
         "share_quota_uses_raise_unique": {
           "name": "share_quota_uses_raise_unique",
-          "columns": [
-            "raise_id"
-          ],
+          "columns": ["raise_id"],
           "isUnique": true,
           "where": "\"share_quota_uses\".\"raise_id\" IS NOT NULL"
         },
         "share_quota_uses_activity_idx": {
           "name": "share_quota_uses_activity_idx",
-          "columns": [
-            "activity_id"
-          ],
+          "columns": ["activity_id"],
           "isUnique": false
         },
         "share_quota_uses_week_idx": {
@@ -14409,12 +13002,8 @@
           "name": "share_quota_uses_user_id_users_id_fk",
           "tableFrom": "share_quota_uses",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14422,12 +13011,8 @@
           "name": "share_quota_uses_activity_id_activities_id_fk",
           "tableFrom": "share_quota_uses",
           "tableTo": "activities",
-          "columnsFrom": [
-            "activity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["activity_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14435,12 +13020,8 @@
           "name": "share_quota_uses_raise_id_activity_raises_id_fk",
           "tableFrom": "share_quota_uses",
           "tableTo": "activity_raises",
-          "columnsFrom": [
-            "raise_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["raise_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14486,12 +13067,8 @@
           "name": "simulation_controls_merchant_id_merchants_id_fk",
           "tableFrom": "simulation_controls",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14556,10 +13133,7 @@
       "indexes": {
         "simulation_orders_business_unique": {
           "name": "simulation_orders_business_unique",
-          "columns": [
-            "client_id",
-            "business_no"
-          ],
+          "columns": ["client_id", "business_no"],
           "isUnique": true
         }
       },
@@ -14600,12 +13174,8 @@
           "name": "square_watchers_user_id_users_id_fk",
           "tableFrom": "square_watchers",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -14796,26 +13366,17 @@
       "indexes": {
         "tip_cards_code_unique": {
           "name": "tip_cards_code_unique",
-          "columns": [
-            "code"
-          ],
+          "columns": ["code"],
           "isUnique": true
         },
         "tip_cards_owner_idx": {
           "name": "tip_cards_owner_idx",
-          "columns": [
-            "owner_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["owner_id", "created_at", "id"],
           "isUnique": false
         },
         "tip_cards_admin_stopped_idx": {
           "name": "tip_cards_admin_stopped_idx",
-          "columns": [
-            "stopped_at",
-            "id"
-          ],
+          "columns": ["stopped_at", "id"],
           "isUnique": false,
           "where": "\"tip_cards\".\"stopped_by_admin_id\" IS NOT NULL"
         }
@@ -14825,12 +13386,8 @@
           "name": "tip_cards_owner_id_users_id_fk",
           "tableFrom": "tip_cards",
           "tableTo": "users",
-          "columnsFrom": [
-            "owner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15070,44 +13627,31 @@
       "indexes": {
         "tips_request_unique": {
           "name": "tips_request_unique",
-          "columns": [
-            "tipper_id",
-            "request_id"
-          ],
+          "columns": ["tipper_id", "request_id"],
           "isUnique": true,
           "where": "\"tips\".\"tipper_id\" IS NOT NULL"
         },
         "tips_guest_request_unique": {
           "name": "tips_guest_request_unique",
-          "columns": [
-            "request_id"
-          ],
+          "columns": ["request_id"],
           "isUnique": true,
           "where": "\"tips\".\"tipper_id\" IS NULL"
         },
         "tips_business_no_unique": {
           "name": "tips_business_no_unique",
-          "columns": [
-            "business_no"
-          ],
+          "columns": ["business_no"],
           "isUnique": true,
           "where": "\"tips\".\"business_no\" IS NOT NULL"
         },
         "tips_transfer_unique": {
           "name": "tips_transfer_unique",
-          "columns": [
-            "transfer_id"
-          ],
+          "columns": ["transfer_id"],
           "isUnique": true,
           "where": "\"tips\".\"transfer_id\" IS NOT NULL"
         },
         "tips_card_done_idx": {
           "name": "tips_card_done_idx",
-          "columns": [
-            "card_id",
-            "status",
-            "done_at"
-          ],
+          "columns": ["card_id", "status", "done_at"],
           "isUnique": false
         },
         "tips_card_people_idx": {
@@ -15124,28 +13668,17 @@
         },
         "tips_owner_time_idx": {
           "name": "tips_owner_time_idx",
-          "columns": [
-            "owner_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["owner_id", "created_at", "id"],
           "isUnique": false
         },
         "tips_tipper_time_idx": {
           "name": "tips_tipper_time_idx",
-          "columns": [
-            "tipper_id",
-            "created_at",
-            "id"
-          ],
+          "columns": ["tipper_id", "created_at", "id"],
           "isUnique": false
         },
         "tips_status_time_idx": {
           "name": "tips_status_time_idx",
-          "columns": [
-            "status",
-            "created_at"
-          ],
+          "columns": ["status", "created_at"],
           "isUnique": false
         }
       },
@@ -15154,12 +13687,8 @@
           "name": "tips_card_id_tip_cards_id_fk",
           "tableFrom": "tips",
           "tableTo": "tip_cards",
-          "columnsFrom": [
-            "card_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["card_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15167,12 +13696,8 @@
           "name": "tips_owner_id_users_id_fk",
           "tableFrom": "tips",
           "tableTo": "users",
-          "columnsFrom": [
-            "owner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15180,12 +13705,8 @@
           "name": "tips_tipper_id_users_id_fk",
           "tableFrom": "tips",
           "tableTo": "users",
-          "columnsFrom": [
-            "tipper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tipper_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15193,12 +13714,8 @@
           "name": "tips_merchant_id_merchants_id_fk",
           "tableFrom": "tips",
           "tableTo": "merchants",
-          "columnsFrom": [
-            "merchant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["merchant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15206,12 +13723,8 @@
           "name": "tips_transfer_id_balance_transfers_id_fk",
           "tableFrom": "tips",
           "tableTo": "balance_transfers",
-          "columnsFrom": [
-            "transfer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["transfer_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15346,34 +13859,22 @@
       "indexes": {
         "users_provider_external_id_unique": {
           "name": "users_provider_external_id_unique",
-          "columns": [
-            "provider",
-            "external_id"
-          ],
+          "columns": ["provider", "external_id"],
           "isUnique": true
         },
         "users_username_idx": {
           "name": "users_username_idx",
-          "columns": [
-            "username",
-            "provider"
-          ],
+          "columns": ["username", "provider"],
           "isUnique": false
         },
         "users_lower_username_idx": {
           "name": "users_lower_username_idx",
-          "columns": [
-            "lower(\"username\")",
-            "provider"
-          ],
+          "columns": ["lower(\"username\")", "provider"],
           "isUnique": false
         },
         "users_created_idx": {
           "name": "users_created_idx",
-          "columns": [
-            "\"created_at\" DESC",
-            "\"id\" DESC"
-          ],
+          "columns": ["\"created_at\" DESC", "\"id\" DESC"],
           "isUnique": false
         }
       },

@@ -1,8 +1,8 @@
 // `npm run simulate -- --live` (协议第 9 节): the sandbox's fetch() goes out
 // from this computer through here, held to the site's rules (network.mjs):
 // only the addresses judge.js lists, GET and POST, 16 KB out, 10 seconds,
-// 64 KB back, no redirect followed. The site's gateway also counts each
-// judgment's requests; here the sandbox's own fetch() does.
+// 64 KB back (256 KB with hooks), no redirect followed. The site's gateway
+// also counts each judgment's requests; here the sandbox's own fetch() does.
 import {
   allowedBy,
   HOOK_NETWORK,
@@ -121,6 +121,9 @@ export default {
         ? `${env.LOCAL}${new URL(request.url).pathname}${new URL(request.url).search}`
         : request.url;
     if (own) headers.set("x-hb-token", await tokenFor(token, target));
+    const reasons = env.HOOKS
+      ? { ...NETWORK_REASONS, ...HOOK_REASONS }
+      : NETWORK_REASONS;
     let response;
     try {
       response = await fetch(target, {
@@ -132,9 +135,7 @@ export default {
       });
     } catch (error) {
       return refuse(
-        error?.name === "TimeoutError"
-          ? NETWORK_REASONS.timeout
-          : NETWORK_REASONS.unreachable,
+        error?.name === "TimeoutError" ? reasons.timeout : reasons.unreachable,
       );
     }
     let answer;
@@ -144,12 +145,9 @@ export default {
         env.HOOKS ? HOOK_NETWORK.responseBytes : NETWORK_LIMITS.responseBytes,
       );
     } catch {
-      return refuse(NETWORK_REASONS.timeout);
+      return refuse(reasons.timeout);
     }
-    if (answer === null)
-      return refuse(
-        (env.HOOKS ? HOOK_REASONS : NETWORK_REASONS).responseTooBig,
-      );
+    if (answer === null) return refuse(reasons.responseTooBig);
     const back = new Headers(response.headers);
     back.delete("set-cookie");
     return new Response(

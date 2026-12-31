@@ -430,7 +430,9 @@ export async function judgeBatch(
                 activityId,
                 outbound: online.outbound(activityId, network),
               },
-              timer: session.deadline(JUDGE_WAIT_MS, NETWORK_WAIT_MS),
+              timer: session.deadline(JUDGE_WAIT_MS, NETWORK_WAIT_MS, {
+                hooks: opened !== null,
+              }),
             }
           : null,
       );

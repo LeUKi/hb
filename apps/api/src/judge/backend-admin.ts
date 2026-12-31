@@ -14,6 +14,7 @@ import { databaseNow } from "../activities/lifecycle";
 import type { ApiBindings } from "../env";
 import { activityObject } from "../runtime/objects";
 import { sitesOf } from "./backend-stops";
+import { endWaitsSql } from "./ending";
 import { ownJudge } from "./judges";
 
 type Running = {
@@ -32,7 +33,8 @@ async function runningOnline(
     await env.DB.prepare(`SELECT a.id AS activityId, c.judge_id AS judgeId, j.name AS judgeName, c.network,
         json_extract(c.hooks, '$.backend') AS backend
       FROM activities a JOIN activity_code c ON c.activity_id = a.id LEFT JOIN judges j ON j.id = c.judge_id
-      WHERE a.reward_type = 'ldc' AND a.deleted_at IS NULL AND a.opened_at IS NOT NULL AND a.ended_at IS NULL
+      WHERE a.reward_type = 'ldc' AND a.deleted_at IS NULL AND a.opened_at IS NOT NULL
+        AND (a.ended_at IS NULL OR ${endWaitsSql("a", "c", databaseNow)})
         AND (c.network IS NOT NULL OR json_extract(c.hooks, '$.backend') IS NOT NULL)
         AND (?1 IS NULL OR c.judge_id = ?1) ORDER BY a.opened_at`)
       .bind(judgeId)

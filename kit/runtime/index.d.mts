@@ -829,7 +829,7 @@ export function readNetwork(
 /** What differs for a judge.js with hooks (docs/judge-hooks-design.md §3). */
 export const HOOK_NETWORK: Readonly<{ responseBytes: number; spareMs: number }>;
 export const HOOK_REASONS: Readonly<
-  Record<"ended" | "responseTooBig" | "notHere", string>
+  Record<"ended" | "responseTooBig" | "timeout" | "notHere", string>
 >;
 export function readHookNetwork(
   value: HookNetwork | unknown,

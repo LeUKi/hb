@@ -332,6 +332,8 @@ export const HOOK_NETWORK = Object.freeze({
 export const HOOK_REASONS = Object.freeze({
   ended: "fetch 只能在事件处理函数运行时用（跑完以后也不行）",
   responseTooBig: `返回超过 ${kb(HOOK_NETWORK.responseBytes)}`,
+  // Up to 10 seconds, or what the run has left but for spareMs.
+  timeout: "超时",
   notHere: "这个事件处理函数不能联网（network 里的 only 没有写它）",
 });
 

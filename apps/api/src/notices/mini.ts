@@ -32,6 +32,7 @@ import {
 } from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
+import { endWaitsSql } from "../judge/ending";
 import { decryptString, encryptString, sha256Hex } from "../security/crypto";
 
 /** The 社区's own origin: the only place a permit is ever sent. */
@@ -1223,14 +1224,17 @@ export async function sweepPermits(env: ApiBindings, now: number) {
     // until the last of it is written (notified_at) and out. Paused or
     // stopped, or with no time left to come, it says nothing more; nor to
     // one settled, or told so. With hooks anything may still have it say
-    // something until the end, unless it is stopped (judge-hooks §7).
+    // something until the end, unless it is stopped (judge-hooks §7), and
+    // so may onHongbaoEnd past it, until it has run (§8).
     // `+`: by each one's keys, not every queued notice for each permit.
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p LEFT JOIN activities a ON a.id=substr(p.reserved_for,7)
         WHERE p.reserved_for>='judge:' AND p.reserved_for<'judge;'
           AND p.state='ready' AND p.expires_at>?1
-          AND (a.id IS NULL OR a.deleted_at IS NOT NULL OR a.ended_at IS NOT NULL
+          AND (a.id IS NULL OR a.deleted_at IS NOT NULL
+            OR (a.ended_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM activity_code c
+              WHERE c.activity_id=a.id AND ${endWaitsSql("a", "c", "?1")}))
             OR EXISTS(SELECT 1 FROM code_judge_people j
               WHERE j.activity_id=a.id AND j.user_id=p.user_id AND j.settled_at IS NOT NULL)
             OR ${toldLast("a.id", "p.user_id")}

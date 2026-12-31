@@ -1,13 +1,16 @@
 // 联网 (docs/programmable-hongbao-design.md §9.3, §9.7): a 联网 红包's
 // sandbox goes out only through here. The rules are kit/runtime/network.mjs,
 // held again outside the sandbox, where its code cannot reach: only the
-// addresses the 红包 opened with, GET and POST, 16 KB out, 3 seconds, 64 KB
-// back, no redirect followed, nothing of this site's sent along. Before each
+// addresses the 红包 opened with, GET and POST, 16 KB out, 10 seconds, 64 KB
+// back (新写法: 256 KB, and no longer than leaves its code time to answer),
+// no redirect followed, nothing of this site's sent along. Before each
 // request the 红包's Durable Object says whether a judgment is under way
 // and how many it sent (session.ts); after it, it is given the record, kept
 // with the judgment.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
+  HOOK_NETWORK,
+  HOOK_REASONS,
   NETWORK_LIMITS,
   NETWORK_REASONS,
   requestProblem,
@@ -57,6 +60,14 @@ export async function readUpTo(
   return body;
 }
 
+/** What begin answers (NetworkSession). */
+type Begun = {
+  index?: number;
+  ms?: number;
+  hooks?: boolean;
+  refused?: string;
+};
+
 /** Asks the 红包's Durable Object about its judgment's requests. */
 async function session(
   env: ApiBindings,
@@ -77,7 +88,7 @@ async function session(
     },
   );
   if (!response.ok) throw new Error("JUDGE_SESSION_FAILED");
-  return response.json<{ index?: number; refused?: string }>();
+  return response.json<Begun>();
 }
 
 /**
@@ -107,7 +118,7 @@ export async function gatewayFetch(
     props.network,
   );
   if (problem) return refuse(problem);
-  let begun: { index?: number; refused?: string };
+  let begun: Begun;
   try {
     begun = await session(env, props.activityId, { op: "begin" });
   } catch {
@@ -115,7 +126,11 @@ export async function gatewayFetch(
   }
   if (begun.refused !== undefined || begun.index === undefined)
     return refuse(begun.refused ?? NETWORK_REASONS.ended);
-  const index = begun.index;
+  const { index, ms = NETWORK_LIMITS.requestMs, hooks = false } = begun;
+  const reasons = hooks
+    ? { ...NETWORK_REASONS, ...HOOK_REASONS }
+    : NETWORK_REASONS;
+  const limit = (hooks ? HOOK_NETWORK : NETWORK_LIMITS).responseBytes;
   try {
     const started = Date.now();
     const headers = new Headers(request.headers);
@@ -143,16 +158,18 @@ export async function gatewayFetch(
         index,
         record: { ...base, error: "unreachable" },
       });
-      return refuse(NETWORK_REASONS.unreachable);
+      return refuse(reasons.unreachable);
     }
     let response: Response;
     try {
+      // No time left for one (`ms`): over before it goes.
+      if (ms === 0) throw new DOMException("No time left", "TimeoutError");
       response = await send(request.url, {
         method,
         headers,
         ...(body.length > 0 ? { body } : {}),
         redirect: "manual",
-        signal: AbortSignal.timeout(NETWORK_LIMITS.requestMs),
+        signal: AbortSignal.timeout(ms),
       });
     } catch (error) {
       const failed =
@@ -162,18 +179,18 @@ export async function gatewayFetch(
         index,
         record: { ...base, error: failed, ms: Date.now() - started },
       });
-      return refuse(NETWORK_REASONS[failed]);
+      return refuse(reasons[failed]);
     }
     let answer: Uint8Array | null;
     try {
-      answer = await readUpTo(response, NETWORK_LIMITS.responseBytes);
+      answer = await readUpTo(response, limit);
     } catch {
       await session(env, props.activityId, {
         op: "finish",
         index,
         record: { ...base, error: "timeout", ms: Date.now() - started },
       });
-      return refuse(NETWORK_REASONS.timeout);
+      return refuse(reasons.timeout);
     }
     if (answer === null) {
       await session(env, props.activityId, {
@@ -181,7 +198,7 @@ export async function gatewayFetch(
         index,
         record: { ...base, error: "too-big", ms: Date.now() - started },
       });
-      return refuse(NETWORK_REASONS.responseTooBig);
+      return refuse(reasons.responseTooBig);
     }
     const contentType = response.headers.get("content-type");
     await session(env, props.activityId, {

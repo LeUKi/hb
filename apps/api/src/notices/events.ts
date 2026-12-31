@@ -517,7 +517,12 @@ export function noticeJudgePaused(env: ApiBindings, activityId: string) {
 }
 
 /** 红包被站长停用. */
-export function noticeStopped(env: ApiBindings, activity: ActivityLike) {
+export function noticeStopped(
+  env: ApiBindings,
+  activity: ActivityLike,
+  /** It was over, and only its onHongbaoEnd was still to run. */
+  atEnd = false,
+) {
   return quietly("hongbao_stopped", () =>
     notify(env, {
       userId: activity.authorId,
@@ -527,6 +532,7 @@ export function noticeStopped(env: ApiBindings, activity: ActivityLike) {
         activityId: activity.id,
         title: activity.title,
         refunds: activity.funding === "balance",
+        atEnd,
       }),
     }),
   );

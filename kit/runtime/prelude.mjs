@@ -101,7 +101,7 @@ function sameRequest(answer, method, address) {
 }
 
 function answered(answer) {
-  if (answer.error === "timeout") throw networkError(NETWORK_REASONS.timeout);
+  if (answer.error === "timeout") throw networkError(HOOK_REASONS.timeout);
   if (answer.error === "unreachable")
     throw networkError(NETWORK_REASONS.unreachable);
   if (answer.error === "too-big")

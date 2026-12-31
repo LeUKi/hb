@@ -29,6 +29,7 @@ import {
   latestAnnouncements,
   viewOf,
 } from "./announcements";
+import { endWaits } from "./ending";
 import { dropKeysStatement } from "./keys";
 import { ledgerPool } from "./ledger";
 import { declarationsFor, revealedParams } from "./params";
@@ -57,7 +58,8 @@ export function isOver(row: ActivityRow) {
 /**
  * Once it is over: the code, the seed and its secret params with their
  * salt (judge-square §3), each checked against what opening published,
- * written out once.
+ * written out once. Not while it waits for onHongbaoEnd: the backend that
+ * asks would know what the code is about to draw (docs/judge-hooks-design.md §8).
  */
 async function revealed(
   env: ApiBindings,
@@ -76,7 +78,12 @@ async function revealed(
           }
         : {}),
     };
-  if (row.openedAt === null || !isOver(row) || !judge.seedCommitment)
+  if (
+    row.openedAt === null ||
+    !isOver(row) ||
+    !judge.seedCommitment ||
+    endWaits(row, judge) !== null
+  )
     return null;
   const [code, seed, params] = await Promise.all([
     codeOf(env, judge),
