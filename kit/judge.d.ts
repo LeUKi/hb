@@ -787,7 +787,11 @@ export interface UserTimerInput extends PlayersInput {
   }[];
 }
 
-/** onHongbaoRaise 收到的：这一分钟里的加注，已经算在 hongbao.total 里。 */
+/**
+ * onHongbaoRaise 收到的。有人加注以后，到下一个整分钟执行一次，这一分钟里的几次加注
+ * 合成一次（raises 按先后）。加注的钱当时就在奖池里了，hongbao.total 已经算上；
+ * 到整分钟时红包已经过了截止时间的，不再执行。
+ */
 export interface RaiseInput extends PlayersInput {
   raises: { id: number; username: string; amount: number; at: number }[];
 }

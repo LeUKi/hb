@@ -300,7 +300,7 @@ export async function openHookPlay({
     jump: () =>
       due(async () => {
         if (desk.paused)
-          throw new KitError("定时更新时出错，红包暂停了：重新开始再试");
+          throw new KitError("更新红包时出错，红包暂停了：重新开始再试");
         const { wake } = desk.state();
         if (!wake) throw new KitError("没有等着的定时更新");
         desk.until(wake.at);

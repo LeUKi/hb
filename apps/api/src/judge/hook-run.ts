@@ -1,5 +1,6 @@
 // A run of a 红包 written with hooks that nobody submitted for (docs/judge-
-// hooks-design.md §6): what is due in its 时间表. In the 红包's line (its
+// hooks-design.md §6): what is due in its 时间表, 加注 and what its backend
+// pushed. In the 红包's line (its
 // Durable Object) as wake()'s is, never beside a judgment, over the kit's own
 // scenario (hook-room.ts). It goes in whole, in one batch: the run's row,
 // each one it named, the money moved, the times to come; whoever it settled
@@ -20,6 +21,7 @@ import {
 import { databaseNow } from "../activities/lifecycle";
 import type { ActivityRow } from "../activities/storage";
 import type { ApiBindings } from "../env";
+import { inUnits, type JudgeUnit } from "../points/judge";
 import { decryptString, encryptString } from "../security/crypto";
 import { failureKind, SANDBOXES, stateOf } from "./claims";
 import {
@@ -85,13 +87,17 @@ export type HookedHongbao = {
 /** The hooks that run by themselves, everyone who takes part given to them. */
 type AloneHook = Extract<
   HookName,
-  "onUserTimer" | "onHongbaoTimer" | "onBackendEvent" | "onHongbaoEnd"
+  | "onUserTimer"
+  | "onHongbaoTimer"
+  | "onHongbaoRaise"
+  | "onBackendEvent"
+  | "onHongbaoEnd"
 >;
 
 /** A row of the 时间表 that is due. */
 type DueRow = {
   userId: string;
-  kind: "hongbao" | "user";
+  kind: "hongbao" | "raise" | "user";
   key: string;
   dueAt: number;
   tries: number;
@@ -243,14 +249,40 @@ export const eventInput = ({ id, type, arrivedAt, data }: HongbaoEvent) => ({
   data,
 });
 
+/** Every 加注 from the `first` on, as onHongbaoRaise is given them. */
+async function raisesFrom(
+  env: ApiBindings,
+  activityId: string,
+  first: number,
+  unit: JudgeUnit,
+) {
+  const { results } =
+    await env.DB.prepare(`SELECT u.external_id AS externalId, u.username, r.amount_minor AS amount, r.created_at AS at
+      FROM activity_raises r JOIN users u ON u.id = r.user_id WHERE r.activity_id = ? AND r.seq >= ? ORDER BY r.seq`)
+      .bind(activityId, first)
+      .all<{
+        externalId: string;
+        username: string;
+        amount: number;
+        at: number;
+      }>();
+  return results.map(({ externalId, username, amount, at }) => ({
+    id: Number(externalId),
+    username,
+    amount: inUnits(amount, unit),
+    at,
+  }));
+}
+
 /**
- * What is due at `now`: people's timers and the 红包's own by the time each
- * waits for, people's first when it is the same (kit/runtime nextTimer);
- * what its backend pushed (`event`) after those due by then, before the rest.
+ * What is due at `now`: 加注, people's timers and the 红包's own by the time
+ * each waits for, in this order when it is the same (kit/runtime nextTimer):
+ * a 加注 came before the minute it is told at. What its backend pushed
+ * (`event`) goes after those due by then, before the rest.
  */
 async function dueNow(
   env: ApiBindings,
-  { scenario, userOf }: HookRoom,
+  { scenario, unit, userOf }: HookRoom,
   activityId: string,
   now: number,
   event: HongbaoEvent | null,
@@ -262,8 +294,10 @@ async function dueNow(
       .all<DueRow>();
   const theirs = new Map<string, DueRow[]>();
   scenario.timer = null;
+  let raised: DueRow | null = null;
   for (const timer of results)
     if (timer.kind === "hongbao") scenario.timer = timer.dueAt;
+    else if (timer.kind === "raise") raised = timer;
     else theirs.set(timer.userId, [...(theirs.get(timer.userId) ?? []), timer]);
   for (const [id, userId] of userOf) {
     const person = scenario.people.get(id);
@@ -272,6 +306,17 @@ async function dueNow(
       person.timers = due.map(({ key, dueAt }) => ({ key, at: dueAt }));
   }
   const next = nextTimer(scenario, now);
+  if (raised && raised.dueAt <= (next?.at ?? raised.dueAt)) {
+    const raises = await raisesFrom(env, activityId, Number(raised.key), unit);
+    return {
+      hook: "onHongbaoRaise",
+      dueAt: raised.dueAt,
+      rows: [raised],
+      more: { raises },
+      record: {},
+      given: { raises },
+    };
+  }
   if (!next)
     return event
       ? {

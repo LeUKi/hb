@@ -1,7 +1,8 @@
 // 时间表 (docs/judge-hooks-design.md §5): what a 红包 written with hooks still
 // has to run or say, each at a whole minute: its own next run
-// (onHongbaoTimer), people's (onUserTimer) and their reminders. One row
-// each; taken off as it runs, as its person is settled and as the 红包 ends.
+// (onHongbaoTimer), people's (onUserTimer), the one for the 加注 of this
+// minute (onHongbaoRaise) and people's reminders. One row each; taken off as
+// it runs, as its person is settled and as the 红包 ends.
 import type { HookReminder } from "../../../../kit/runtime/index.mjs";
 import type { ApiBindings } from "../env";
 
@@ -37,17 +38,26 @@ export const runsFullSql = (id: string) =>
     AND EXISTS(SELECT 1 FROM (SELECT n, bytes FROM judge_wakes WHERE activity_id = ${id} ORDER BY n DESC LIMIT 1) last_run
       WHERE last_run.n >= ${RUNS_ALWAYS} OR last_run.bytes > ${RUN_SMALL})), 0)`;
 
+const firstOfSql = (id: string, kinds: string) =>
+  `(SELECT MIN(due_at) FROM judge_timers WHERE activity_id = ${id} AND enabled = 1 AND kind IN (${kinds}) AND ${runsFullSql(id)} = 0)`;
+
 /** The first of its 时间表 a hook runs at, no reminder; null for none. */
 export const firstTimerSql = (id: string) =>
-  `(SELECT MIN(due_at) FROM judge_timers WHERE activity_id = ${id} AND enabled = 1 AND kind <> 'reminder' AND ${runsFullSql(id)} = 0)`;
+  firstOfSql(id, "'hongbao', 'raise', 'user'");
+
+const nextSql = (id: string, first: string) =>
+  `COALESCE((SELECT due_at FROM judge_wakes WHERE activity_id = ${id} AND ran_at IS NULL AND failure IS NULL),
+    ${first})`;
 
 /**
  * When a 红包 next runs by itself, in either style: the 到点执行 its wake()
  * waits for, or its 时间表's first.
  */
-export const nextDueSql = (id: string) =>
-  `COALESCE((SELECT due_at FROM judge_wakes WHERE activity_id = ${id} AND ran_at IS NULL AND failure IS NULL),
-    ${firstTimerSql(id)})`;
+export const nextDueSql = (id: string) => nextSql(id, firstTimerSql(id));
+
+/** The same, of the times its code set: no 加注's. */
+export const nextSetSql = (id: string) =>
+  nextSql(id, firstOfSql(id, "'hongbao', 'user'"));
 
 /** When onHongbaoTimer next runs, for everyone to see; null for no time. */
 export async function nextHongbaoTimer(env: ApiBindings, activityId: string) {
@@ -81,6 +91,29 @@ const timerStatement = (
     timer.key,
     timer.dueAt,
     now,
+  );
+
+const MINUTE_MS = 60_000;
+
+/**
+ * A 加注 goes in at `at`, its 红包's nth: onHongbaoRaise is told of it at the
+ * next whole minute, with whoever else adds by then. Nothing is written when
+ * one is waited for already, the code has no such hook, or the 红包 is over by
+ * then: the pool has it anyway.
+ */
+export const raiseTimerStatement = (
+  env: ApiBindings,
+  activityId: string,
+  { n, at }: { n: number; at: number },
+) =>
+  env.DB.prepare(`INSERT INTO judge_timers (activity_id, user_id, kind, key, due_at, created_at)
+    SELECT a.id, '', 'raise', ?2, ?3, ?4 FROM activities a JOIN activity_code c ON c.activity_id = a.id
+    WHERE a.id = ?1 AND ?3 < a.deadline AND EXISTS(SELECT 1 FROM json_each(c.hooks, '$.names') WHERE value = 'onHongbaoRaise')
+      AND NOT EXISTS(SELECT 1 FROM judge_timers WHERE activity_id = ?1 AND kind = 'raise')`).bind(
+    activityId,
+    String(n),
+    Math.ceil(at / MINUTE_MS) * MINUTE_MS,
+    at,
   );
 
 /** What one run wrote of the times to come, worked out (advanceHook). */

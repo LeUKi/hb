@@ -15,7 +15,7 @@ import { activityStatus } from "../activities/service";
 import { findActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { findJudgeRow, type JudgeRow } from "../judge/storage";
-import { nextDueSql, runsFullSql } from "../judge/timers";
+import { nextSetSql, runsFullSql } from "../judge/timers";
 import {
   LAPSING_MS,
   OPENING_ROOM_MS,
@@ -67,7 +67,7 @@ export async function noticesWanted(
   if (!row.notices || row.pausedAt !== null || row.stoppedAt !== null)
     return none;
   const wakes = await env.DB.prepare(
-    `SELECT ${nextDueSql("?1")} AS due,
+    `SELECT ${nextSetSql("?1")} AS due,
       EXISTS(SELECT 1 FROM judge_wakes WHERE activity_id=?1) AS had,
       (SELECT hooks IS NOT NULL FROM activity_code WHERE activity_id=?1) AS hooks,
       (SELECT deadline FROM activities WHERE id=?1) AS deadline`,
@@ -139,7 +139,7 @@ export async function nextTold(
 ) {
   const next = await env.DB.prepare(
     `SELECT COALESCE((SELECT due_at FROM judge_wakes WHERE activity_id=?1 AND ran_at IS NULL AND failure IS NULL),
-         (SELECT MIN(due_at) FROM judge_timers WHERE activity_id=?1 AND enabled=1 AND user_id IN ('',?2)
+         (SELECT MIN(due_at) FROM judge_timers WHERE activity_id=?1 AND enabled=1 AND user_id IN ('',?2) AND kind<>'raise'
            AND (kind='reminder' OR ${runsFullSql("?1")}=0))) AS at,
        a.deadline, c.hooks IS NOT NULL AS hooks
      FROM code_judge_people p JOIN activity_code c ON c.activity_id=p.activity_id JOIN activities a ON a.id=p.activity_id

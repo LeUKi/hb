@@ -2091,7 +2091,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           const wake = await this.wakeDue(id).catch(() => null);
           if (wake && wake.dueAt <= Date.now()) return null;
         }
-        const { raise, added, authorId } = await raiseActivity(
+        const { raise, added, told, authorId } = await raiseActivity(
           this.env,
           id,
           userId,
@@ -2103,6 +2103,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           this.announce(id);
           // The sender's own copy has what it came to (我发的, 📝).
           if (authorId && authorId !== userId) this.tellMine([authorId]);
+          // onHongbaoRaise hears of it within the minute.
+          if (told) await this.armWake(id);
         }
         return Response.json(
           { raise },

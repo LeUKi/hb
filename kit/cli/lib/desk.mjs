@@ -256,7 +256,7 @@ export function openDesk({
       );
     }
     if (desk.paused)
-      return refuse({ reason: "paused" }, "定时更新时出错，红包暂停领取");
+      return refuse({ reason: "paused" }, "更新红包时出错，红包暂停领取");
     if (desk.clock() >= plan.hongbao.endsAt)
       return refuse({ reason: "ended" }, "红包已到截止时间");
     desk.last.set(who, Date.now());

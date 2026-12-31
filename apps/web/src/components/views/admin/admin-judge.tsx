@@ -236,7 +236,7 @@ function Paused({ paused }: { paused: AdminJudgeUsage["paused"] }) {
   return (
     <PageSection
       title="出错暂停的红包"
-      description="判定器连续出错，或者定时更新时出错，已经暂停领取，不会自己恢复。作者可以提前结束，你也可以在详情里停用。"
+      description="判定器连续出错，或者更新红包时出错，已经暂停领取，不会自己恢复。作者可以提前结束，你也可以在详情里停用。"
     >
       <Panel as="ul" className="grid gap-0.5 p-1.5">
         {paused.map(({ activity, pausedAt, pausedByWake, claimed, total }) => (
@@ -251,7 +251,7 @@ function Paused({ paused }: { paused: AdminJudgeUsage["paused"] }) {
                 {total === null
                   ? `${formatCount(claimed)} 人领到`
                   : `领了 ${formatCount(claimed)}/${formatCount(total)} 份`}
-                {pausedByWake && " · 定时更新时出错"}
+                {pausedByWake && " · 更新红包时出错"}
               </span>
             </span>
             <span

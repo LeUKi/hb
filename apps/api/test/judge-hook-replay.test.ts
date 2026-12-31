@@ -56,6 +56,9 @@ export function onUserTimer(input, tools) {
   return { state: saw(input, tools), players: input.timers.map(({ player, due }) =>
     own(player.id, { add: 3, state: { ...player.state, rested: due.map(({ key }) => key) }, view: { summary: "歇好了" }, announce: "歇好了" })) };
 }
+export function onHongbaoRaise(input, tools) {
+  return { state: saw(input, tools), players: input.players.map(({ id }) => ({ id, add: 1, message: "有人加注" })) };
+}
 export function onHongbaoEnd(input, tools) {
   return { state: saw(input, tools), players: input.players.map(({ id }) => ({ id, add: 7, message: "分完了" })) };
 }`;
@@ -126,6 +129,8 @@ describe("下载完整记录", () => {
     await push(site, id, { id: "all", type: "dug", data: [uid(one)] });
     expect(await over(site, id, "all")).toMatchObject({ status: "done" });
     clock.ahead = 3 * MINUTE;
+    // 加注, someone's time and the 红包's own.
+    await alarm(id);
     await alarm(id);
     await alarm(id);
     // Its last minute: everyone who is left settles after onHongbaoEnd.
@@ -152,6 +157,7 @@ describe("下载完整记录", () => {
       "onBackendUserEvent",
       "onUserSubmit",
       "onBackendEvent",
+      "onHongbaoRaise",
       expect.stringMatching(/^on(UserTimer|HongbaoTimer)$/),
       expect.stringMatching(/^on(UserTimer|HongbaoTimer)$/),
       "onHongbaoEnd",

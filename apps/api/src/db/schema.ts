@@ -3261,10 +3261,15 @@ export const judgeTimers = sqliteTable(
     activityId: text("activity_id")
       .notNull()
       .references(() => activities.id),
-    /** Whose it is; "" for the 红包's own. */
+    /** Whose it is; "" for the 红包's own and for 加注. */
     userId: text("user_id").notNull(),
-    kind: text("kind", { enum: ["hongbao", "user", "reminder"] }).notNull(),
-    /** What the code calls it; "" for the 红包's own. */
+    kind: text("kind", {
+      enum: ["hongbao", "raise", "user", "reminder"],
+    }).notNull(),
+    /**
+     * What the code calls it; "" for the 红包's own; for 加注, the first of
+     * them (activity_raises.seq) onHongbaoRaise has not been told of.
+     */
     key: text("key").notNull(),
     /** On the minute. */
     dueAt: integer("due_at").notNull(),
@@ -3290,7 +3295,7 @@ export const judgeTimers = sqliteTable(
       .where(sql`${table.enabled} = 1`),
     check(
       "judge_timers_shape",
-      sql`${table.kind} IN ('hongbao','user','reminder') AND (${table.kind} = 'hongbao') = (${table.userId} = '')
+      sql`${table.kind} IN ('hongbao','raise','user','reminder') AND (${table.kind} IN ('hongbao','raise')) = (${table.userId} = '')
         AND (${table.kind} = 'hongbao') = (${table.key} = '') AND length(${table.key}) <= 32
         AND typeof(${table.dueAt}) = 'integer' AND ${table.dueAt} % 60000 = 0 AND typeof(${table.createdAt}) = 'integer'
         AND typeof(${table.tries}) = 'integer' AND ${table.tries} >= 0

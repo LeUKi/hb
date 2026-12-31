@@ -26,6 +26,7 @@ import { raiseStatements } from "../balance/hongbao";
 import { tableRow } from "../db/rows";
 import { activities, activityRaises } from "../db/schema";
 import type { ApiBindings } from "../env";
+import { raiseTimerStatement } from "../judge/timers";
 import {
   checkTake,
   outOfShares,
@@ -97,7 +98,7 @@ type Facts = {
   /** Its last claim's; 代码判定: its last judgment's or 到点执行's if later. */
   lastTakenAt: number;
   /** 代码判定 (§10): what its 判定器 says; null for any other kind. */
-  judge: { declared: boolean; running: boolean } | null;
+  judge: { declared: boolean; running: boolean; told: boolean } | null;
   now: number;
 };
 
@@ -152,7 +153,11 @@ async function readFacts(
       Number(judge?.last_judged_at ?? 0),
     ),
     judge: judge
-      ? { declared: judge.declared === 1, running: judge.running === 1 }
+      ? {
+          declared: judge.declared === 1,
+          running: judge.running === 1,
+          told: judge.told === 1,
+        }
       : null,
     now: Number(user.now),
   };
@@ -565,19 +570,27 @@ function balancedStatement(env: ApiBindings, row: ActivityRow, plan: Plan) {
 
 /**
  * One 加注, in the 红包's line (§5). `added` is false when the same
- * confirmation had been written before: nothing new to tell anyone.
+ * confirmation had been written before: nothing new to tell anyone. `told`:
+ * its 判定器 is to hear of it, within the minute (judge/timers.ts).
  */
 export async function raiseActivity(
   env: ApiBindings,
   activityId: string,
   userId: string,
   input: RaiseInput,
-): Promise<{ raise: RaiseEntry; added: boolean; authorId: string | null }> {
+): Promise<{
+  raise: RaiseEntry;
+  added: boolean;
+  told: boolean;
+  authorId: string | null;
+}> {
   const digest = await digestOf(activityId, input);
   const facts = await readFacts(env, activityId, userId, input.requestId);
   const earlier = earlierOf(facts, digest);
-  if (earlier) return { raise: earlier, added: false, authorId: null };
+  if (earlier)
+    return { raise: earlier, added: false, told: false, authorId: null };
   const { row, money, plan } = planOf(env, facts, input);
+  const told = facts.judge?.told === true;
   const seq = row.raiseCount + 1;
   // After every claim before it, whichever clock those were written by: its
   // 开奖证明 checks that (§6.2). After every judgment and 到点执行 too: a
@@ -674,12 +687,16 @@ export async function raiseActivity(
         now,
         activityId,
       ),
+      ...(told
+        ? [raiseTimerStatement(env, activityId, { n: seq, at: now })]
+        : []),
     ]);
   } catch (error) {
     // Written after all (its answer was lost on the way), or why not now.
     const again = await readFacts(env, activityId, userId, input.requestId);
     const written = earlierOf(again, digest);
-    if (written) return { raise: written, added: true, authorId: row.authorId };
+    if (written)
+      return { raise: written, added: true, told, authorId: row.authorId };
     planOf(env, again, input);
     if (outOfShares(error))
       throw await outOfSharesError(env, take, "没有扣款。");
@@ -698,6 +715,7 @@ export async function raiseActivity(
   return {
     raise: raiseEntry(raise, facts.maker),
     added: true,
+    told,
     authorId: row.authorId,
   };
 }

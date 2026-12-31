@@ -1890,7 +1890,7 @@ test.describe("代码判定红包", () => {
     await expect(seal(page)).toHaveAccessibleName("判定器出错，暂停领取");
     const tools = page.locator("[data-hb-part=author]");
     await expect(
-      tools.getByText("判定器定时更新红包时出错，已暂停领取"),
+      tools.getByText("判定器更新红包时出错，已暂停领取"),
     ).toBeVisible();
     await expect(page.getByText(/判定器连续出错/)).toHaveCount(0);
     await expect(tools.getByRole("link", { name: "提前结束" })).toBeVisible();

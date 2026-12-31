@@ -1085,7 +1085,7 @@ describe("when it fails (§2.4)", () => {
     });
     // The mail's lines are folded.
     expect(told.body.replaceAll("\n", "")).toContain(
-      "的判定器定时更新红包时出错，已经暂停领取",
+      "的判定器更新红包时出错，已经暂停领取",
     );
     expect(told.body).not.toContain("算不出来");
     expect(await send(id, person, "add 1")).toMatchObject({

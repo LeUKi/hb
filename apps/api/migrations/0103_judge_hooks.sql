@@ -47,7 +47,7 @@ CREATE TABLE `judge_timers` (
 	`enabled` integer DEFAULT true NOT NULL,
 	PRIMARY KEY(`activity_id`, `user_id`, `kind`, `key`),
 	FOREIGN KEY (`activity_id`) REFERENCES `activities`(`id`) ON UPDATE no action ON DELETE no action,
-	CONSTRAINT "judge_timers_shape" CHECK("judge_timers"."kind" IN ('hongbao','user','reminder') AND ("judge_timers"."kind" = 'hongbao') = ("judge_timers"."user_id" = '')
+	CONSTRAINT "judge_timers_shape" CHECK("judge_timers"."kind" IN ('hongbao','raise','user','reminder') AND ("judge_timers"."kind" IN ('hongbao','raise')) = ("judge_timers"."user_id" = '')
         AND ("judge_timers"."kind" = 'hongbao') = ("judge_timers"."key" = '') AND length("judge_timers"."key") <= 32
         AND typeof("judge_timers"."due_at") = 'integer' AND "judge_timers"."due_at" % 60000 = 0 AND typeof("judge_timers"."created_at") = 'integer'
         AND typeof("judge_timers"."tries") = 'integer' AND "judge_timers"."tries" >= 0
@@ -474,13 +474,16 @@ WHEN NEW.activity_id IS NOT OLD.activity_id OR NEW.user_id IS NOT OLD.user_id
 BEGIN SELECT RAISE(ABORT,'invalid_code_judge_person'); END;
 --> statement-breakpoint
 -- 时间表: only while the 红包 is open, before its deadline, and a person's
--- only while they play.
+-- only while they play. 加注 wait as one, for a hook that is told of them.
 CREATE TRIGGER judge_timers_insert_guard BEFORE INSERT ON judge_timers
 WHEN NOT EXISTS(SELECT 1 FROM activities a JOIN activity_code c ON c.activity_id=a.id
    WHERE a.id=NEW.activity_id AND a.opened_at IS NOT NULL AND a.ended_at IS NULL AND NEW.due_at<a.deadline
      AND c.hooks IS NOT NULL AND c.paused_at IS NULL AND c.stopped_at IS NULL)
- OR (NEW.kind!='hongbao' AND NOT EXISTS(SELECT 1 FROM code_judge_people
+ OR (NEW.user_id!='' AND NOT EXISTS(SELECT 1 FROM code_judge_people
    WHERE activity_id=NEW.activity_id AND user_id=NEW.user_id AND settled_at IS NULL))
+ OR (NEW.kind='raise' AND (NOT EXISTS(SELECT 1 FROM activity_code c, json_each(c.hooks,'$.names') h
+     WHERE c.activity_id=NEW.activity_id AND h.value='onHongbaoRaise')
+   OR EXISTS(SELECT 1 FROM judge_timers WHERE activity_id=NEW.activity_id AND kind='raise')))
 BEGIN SELECT RAISE(ABORT,'invalid_judge_timer'); END;
 --> statement-breakpoint
 CREATE TRIGGER judge_timers_update_guard BEFORE UPDATE ON judge_timers

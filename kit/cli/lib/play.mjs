@@ -243,7 +243,7 @@ export async function openGame({
     inTurn(async () => {
       await wakeDue();
       if (game.paused)
-        throw new KitError("定时更新时出错，红包暂停了：重新开始再试");
+        throw new KitError("更新红包时出错，红包暂停了：重新开始再试");
       if (!scenario.wake) throw new KitError("没有等着的定时更新");
       until(scenario.wake.dueAt);
       await wakeDue();

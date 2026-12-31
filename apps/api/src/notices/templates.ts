@@ -283,7 +283,7 @@ export function judgePaused(
     subject: subjectOf(`${name}的判定器出错，暂停领取`),
     body: bodyOf(
       [
-        `你的${name}的判定器${input.byWake ? "定时更新红包时出错" : "连续 5 次出错"}，已经暂停领取，不会自己恢复。`,
+        `你的${name}的判定器${input.byWake ? "更新红包时出错" : "连续 5 次出错"}，已经暂停领取，不会自己恢复。`,
         `你可以在红包页提前结束：待结算的照常发放，剩下的${input.refunds ? "退回你的🐟额" : "不再发放"}。`,
       ],
       { label: "去看看", url: hongbaoUrl(env, input.activityId) },

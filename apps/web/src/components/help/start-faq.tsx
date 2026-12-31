@@ -301,7 +301,7 @@ export const startFaq: HelpChapter[] = [
             <li>
               <b className={label}>出错</b>
               ：抛错、超时、返回不对都算出错，这次没有判定，领取者可以再提交；连续出错
-              5 次，或者定时更新时出错，红包暂停领取。见
+              5 次，或者更新红包时出错，红包暂停领取。见
               <HelpLink to="/help/code#errors">出错和限制</HelpLink>。
             </li>
           </ul>

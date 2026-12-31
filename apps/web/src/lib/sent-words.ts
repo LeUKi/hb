@@ -128,7 +128,7 @@ export function sentNote(record: SentRecord, now = Date.now()): SentNote {
       text:
         claimsPaused === "judge"
           ? record.claimsPausedByWake
-            ? "判定器定时更新红包时出错，已暂停领取"
+            ? "判定器更新红包时出错，已暂停领取"
             : "判定器连续出错，已暂停领取"
           : `${activity.points?.name ?? "这个积分"}暂时无法发放，恢复后可以继续领取`,
       tone: "warning",

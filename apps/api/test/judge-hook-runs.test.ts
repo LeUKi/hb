@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
+import type { HookRecords } from "../../../kit/judge";
 import { SOURCE_HEADER } from "../src/activities/claim-service";
 import { getPublicActivity } from "../src/activities/service";
 import { tryMyJudge } from "../src/judge/judges";
@@ -8,15 +9,19 @@ import { runWake } from "../src/judge/wake";
 import { base64UrlDecode, decryptString } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
+  type Actor,
   actor,
   bindings,
   check,
+  give,
+  judgeRecords,
   judgeSettings,
   settings,
 } from "./code-fixtures";
 import {
   type Answer,
   activityRow,
+  admin,
   alarm,
   alarmAt,
   author,
@@ -1117,6 +1122,159 @@ describe("定时", () => {
     expect((await submit(id, user, "add 5")).status).toBe(200);
     expect(await runs(id)).toHaveLength(1);
     expect(await timers(id)).toHaveLength(1);
+  });
+});
+
+describe("加注", () => {
+  const raise = (id: string, user: Actor, amount: string) =>
+    post(user, `/api/activities/${id}/raises`, {
+      requestId: crypto.randomUUID(),
+      kind: "amount",
+      amount,
+    }).then((response) => {
+      expect(response.status).toBe(200);
+    });
+  /** The clock where the minute has most of itself left. */
+  const early = () => {
+    clock.ahead += minute(Date.now()) - Date.now() + 1;
+  };
+
+  it("tells onHongbaoRaise of a minute's in one run, before whose time comes then", async () => {
+    const [one, other] = [await actor(), await actor()];
+    await give(admin, other, "10.00");
+    early();
+    // Holds a potato that burns in a minute: every 加注 gives another.
+    const id = await open({
+      open: "return { state: [] };",
+      join: "return { players: [{ id: player.id, timers: { burn: now + 60000 } }] };",
+      timer: null,
+      more: `export function onHongbaoRaise({ now, raises, players, hongbao, state }) {
+        return {
+          state: [...state, { raises, total: hongbao.total, raised: hongbao.raised }],
+          players: players.map(({ id }) => ({ id, add: 1, timers: { burn: now + 60000 }, message: "多 1 分钟", announce: "多 1 分钟" })),
+        };
+      }
+      export function onUserTimer({ state }) { return { state: [...state, "burnt"] }; }`,
+    });
+    await join(id, one);
+    const due = (await timers(id))[0]?.dueAt as number;
+    await raise(id, other, "1.00");
+    await raise(id, author, "2.50");
+    expect(await timers(id)).toMatchObject([
+      { userId: "", kind: "raise", key: "1", dueAt: expect.any(Number) },
+      { userId: one.id, kind: "user", key: "burn", dueAt: due },
+    ]);
+    const [waiting] = await timers(id);
+    const told = Number(waiting?.dueAt);
+    // At the next whole minute, no later; nobody is shown it as a 下次更新.
+    expect(told % MINUTE).toBe(0);
+    expect(told).toBeLessThanOrEqual(due);
+    expect(await alarmAt(id)).toBeLessThanOrEqual(told);
+    expect(
+      (await getPublicActivity(bindings, id)).judge?.wakeAt,
+    ).toBeUndefined();
+    expect(await runs(id)).toEqual([]);
+
+    clock.ahead += due - Date.now() + 1;
+    await alarm(id);
+    expect(await runs(id)).toMatchObject([
+      { hook: "onHongbaoRaise", dueAt: told },
+    ]);
+    const at = await env.DB.prepare(
+      "SELECT created_at FROM activity_raises WHERE activity_id = ? ORDER BY seq",
+    )
+      .bind(id)
+      .all<{ created_at: number }>();
+    expect(await stateOf(id)).toEqual([
+      {
+        raises: [
+          {
+            id: uid(other),
+            username: expect.any(String),
+            amount: 100,
+            at: at.results[0]?.created_at,
+          },
+          {
+            id: uid(author),
+            username: expect.any(String),
+            amount: 250,
+            at: at.results[1]?.created_at,
+          },
+        ],
+        total: 450,
+        raised: 350,
+      },
+    ]);
+    expect(await people(id)).toMatchObject([{ userId: one.id, pending: 1 }]);
+    // Its time was put off before it came.
+    expect(await timers(id)).toMatchObject([
+      { userId: one.id, kind: "user", key: "burn" },
+    ]);
+
+    // Those after are the next run's alone.
+    await raise(id, other, "1.00");
+    expect(await timers(id)).toMatchObject([
+      { kind: "raise", key: "3" },
+      { kind: "user" },
+    ]);
+    await pass(id, Date.now() + MINUTE);
+    const state = (await stateOf(id)) as { raises: unknown[]; total: number }[];
+    expect(state[1]).toMatchObject({ raises: [{ amount: 100 }], total: 550 });
+    expect(state[1]?.raises).toHaveLength(1);
+    const records = await judgeRecords<HookRecords>(bindings, id, author.id);
+    expect(records.runs.at(-1)).toMatchObject({
+      hook: "onHongbaoRaise",
+      raises: [{ id: uid(other), amount: 100 }],
+      answer: { players: [{ id: uid(one), add: 1 }] },
+    });
+  });
+
+  it("waits for none where the code is not told of them, or it is over by then", async () => {
+    const quiet = await open({ open: "return { state: 0 };" });
+    await raise(quiet, author, "1.00");
+    expect(await timers(quiet)).toEqual([]);
+    const id = await open({
+      open: "return { state: 0 };",
+      timer: null,
+      more: "export function onHongbaoRaise() { return { state: 'ran' }; }",
+    });
+    await env.DB.prepare("UPDATE activities SET deadline = ? WHERE id = ?")
+      .bind(minute(Date.now() + 5000), id)
+      .run();
+    await raise(id, author, "1.00");
+    expect(await timers(id)).toEqual([]);
+    expect(await runs(id)).toEqual([]);
+  });
+
+  it("pauses at once for what it threw, and nothing of it is kept", async () => {
+    const id = await open({
+      open: "return { state: 0 };",
+      timer: null,
+      more: "export function onHongbaoRaise() { throw new Error('加炸了'); }",
+    });
+    await raise(id, author, "1.00");
+    await pass(id, minute(Date.now()));
+    expect(await runs(id)).toEqual([]);
+    expect(
+      await env.DB.prepare(
+        "SELECT hook, kind, detail, paused FROM judge_run_failures WHERE activity_id = ?",
+      )
+        .bind(id)
+        .all(),
+    ).toMatchObject({
+      results: [
+        {
+          hook: "onHongbaoRaise",
+          kind: "threw",
+          detail: expect.stringContaining("加炸了"),
+          paused: 1,
+        },
+      ],
+    });
+    expect((await getPublicActivity(bindings, id)).judge).toMatchObject({
+      paused: true,
+      pausedByWake: true,
+    });
   });
 });
 
