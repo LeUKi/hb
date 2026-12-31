@@ -14,7 +14,10 @@ import { hooksOf, type JudgeRow } from "./storage";
  */
 export const END_GIVEN_UP_MS = 10 * 60_000;
 
-/** Past that, so many runs in a row that never came to an end are enough. */
+/**
+ * So many runs in a row that never came to an end are enough, the last of
+ * them begun past that.
+ */
 export const END_LOST_RUNS = 3;
 
 /** Its deadline and its sender's own end; whatever else ends one runs nothing. */

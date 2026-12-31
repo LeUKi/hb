@@ -585,10 +585,13 @@ describe("执行不了", () => {
     expect(seen.read).toBeGreaterThanOrEqual(3);
     expect(await failures(id)).toEqual([]);
     await waits(id);
+    // Past them it is tried in earnest once more.
     const { read } = seen;
     await sweeps(id, 2);
+    expect(seen.read).toBe(read + 1);
+    await sweeps(id, 5);
     await done(id);
-    expect(seen.read).toBe(read);
+    expect(seen.read).toBe(read + 1);
     expect(await failures(id)).toMatchObject([
       {
         hook: "onHongbaoEnd",
@@ -607,8 +610,8 @@ describe("执行不了", () => {
     await submit(id, user, "add 7");
     await pastDeadline(id);
     const seen = fallen();
-    await sweeps(id, 0);
-    expect(seen.read).toBeGreaterThan(0);
+    for (const minutes of [0, 1, 1]) await sweeps(id, minutes);
+    expect(seen.read).toBeGreaterThanOrEqual(3);
     await waits(id);
     seen.falls = false;
     await sweeps(id, 60);

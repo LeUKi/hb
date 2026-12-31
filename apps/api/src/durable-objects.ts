@@ -158,6 +158,7 @@ import {
   savePush,
   waitingPush,
 } from "./judge/events";
+import type { LostRuns } from "./judge/hook-end";
 import { isSettling, pendingTotal, settlingPaused } from "./judge/ledger";
 import type { WakeOutcome } from "./judge/run-outcome";
 import {
@@ -310,10 +311,11 @@ const WAKE_FAILURES = "wakeFailures";
 /** 维护模式 kept it from running meanwhile (judge/hook-end.ts). */
 const WAKE_HELD = "wakeHeld";
 /**
- * How many runs of onHongbaoEnd in a row began and never came to an end: the
- * object itself fell, as past its 128 MB, and no code of its own was told.
+ * The runs of onHongbaoEnd in a row that began and never came to an end
+ * (LostRuns): the object itself fell, as past its 128 MB, and no code of its
+ * own was told.
  */
-const WAKE_LOST = "wakeLost";
+const WAKE_LOST = "wakeLostRuns";
 /** The 红包 whose reminders the alarm sends (notices/reminders.ts). */
 const REMIND_ACTIVITY = "remindActivityId";
 /** Reminders that could not be sent are tried again this long after. */
@@ -1943,10 +1945,14 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       if (held) await this.ctx.storage.delete(WAKE_HELD);
       const ends = wake?.over === 1;
       const lost = ends
-        ? ((await this.ctx.storage.get<number>(WAKE_LOST)) ?? 0)
-        : 0;
+        ? await this.ctx.storage.get<LostRuns>(WAKE_LOST)
+        : undefined;
       // Kept for good before anything of the run goes out.
-      if (ends) await this.ctx.storage.put(WAKE_LOST, lost + 1);
+      if (ends)
+        await this.ctx.storage.put<LostRuns>(WAKE_LOST, {
+          runs: (lost?.runs ?? 0) + 1,
+          lastAt: Date.now(),
+        });
       const hooks = this.claimHooks(id);
       const before = { held, lost };
       const outcome: WakeOutcome = wake
