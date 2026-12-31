@@ -885,7 +885,8 @@ describe("数据库断一下", () => {
 
   it("does not say one was left out before it is known, its 红包's end coming first", async () => {
     const site = await server();
-    const { id, players } = await opened(site, 3);
+    const { id, players } = await opened(site, 4);
+    expect((await submit(id, players[3] as Actor, "cash")).status).toBe(200);
     await receiveEvent(
       bindings,
       id,
@@ -894,7 +895,7 @@ describe("数据库断一下", () => {
         kind: "users",
         users: players.map((player, index) => ({
           id: uid(player),
-          input: ["add 3", "end", "add 3"][index] as string,
+          input: ["add 3", "end", "add 3", "add 3"][index] as string,
         })),
         origin: site.at,
         key: await thumbprint(site),
@@ -922,10 +923,20 @@ describe("数据库断一下", () => {
     });
     expect(between.body.results).toEqual([]);
     await restarted(id);
-    expect((await over(site, id, "a")).results).toMatchObject([
+    // The third's was not judged, whom only the end settled; the last had
+    // taken theirs before.
+    const { results, ...told } = await over(site, id, "a");
+    expect(told).toMatchObject({
+      status: "stopped",
+      reason: "ended",
+      done: 3,
+      total: 4,
+    });
+    expect(results).toMatchObject([
       { index: 0, result: "done", added: 3 },
       { index: 1, result: "done" },
-      { index: 2, result: "settled" },
+      { index: 2, result: "skipped" },
+      { index: 3, result: "settled" },
     ]);
   });
 });

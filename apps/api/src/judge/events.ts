@@ -349,7 +349,7 @@ export async function loadPush(
 ): Promise<Push | null> {
   const row =
     await env.DB.prepare(`SELECT e.id, e.origin, e.key, e.digest, e.arrived_at AS arrivedAt, e.items,
-      e.body_ciphertext AS body, e.results, e.outcome, c.hooks
+      e.body_ciphertext AS body, e.results, e.outcome, e.finished_at AS finishedAt, c.hooks
     FROM judge_events e JOIN activity_code c ON c.activity_id = e.activity_id
     WHERE e.activity_id = ? AND e.kind = 'users' AND e.body_ciphertext IS NOT NULL ORDER BY e.seq LIMIT 1`)
       .bind(activityId)
@@ -363,12 +363,13 @@ export async function loadPush(
         body: string;
         results: string | null;
         outcome: string | null;
+        finishedAt: number | null;
         hooks: string | null;
       }>();
   if (!row) return null;
   const { users = [] } = await openBody(env, activityId, row.id, row.body);
   const people =
-    await env.DB.prepare(`SELECT u.id AS userId, u.external_id AS externalId, u.active, p.settled_at IS NOT NULL AS settled
+    await env.DB.prepare(`SELECT u.id AS userId, u.external_id AS externalId, u.active, p.settled_at AS settledAt
       FROM code_judge_people p JOIN users u ON u.id = p.user_id
       WHERE p.activity_id = ? AND u.external_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`)
       .bind(activityId, JSON.stringify([...new Set(users.map(({ id }) => id))]))
@@ -376,8 +377,13 @@ export async function loadPush(
         userId: string;
         externalId: string;
         active: number;
-        settled: number;
+        settledAt: number | null;
       }>();
+  // Whom only the 红包's end settled is one it came before, not one who had
+  // been settled as their turn came.
+  const settled = (person: { settledAt: number | null }) =>
+    person.settledAt !== null &&
+    (row.finishedAt === null || person.settledAt < row.finishedAt);
   const personOf = new Map(
     people.results.map((person) => [Number(person.externalId), person]),
   );
@@ -411,7 +417,7 @@ export async function loadPush(
     const rowId = rowOf.get(index);
     if (rowId !== undefined) results.push([index, id, "done", rowId]);
     else if (!person) results.push([index, id, "not_joined"]);
-    else if (person.settled) results.push([index, id, "settled"]);
+    else if (settled(person)) results.push([index, id, "settled"]);
     else if (person.active !== 1) results.push([index, id, "unable"]);
     else
       todo.push({
