@@ -1308,6 +1308,11 @@ export type JudgeBackend = {
   pushes: boolean;
   /** 还在进行的红包 of this 判定器 that use it. */
   hongbao: number;
+  /**
+   * None of its 公钥 is one it had before, in the last 7 days: when. Its own
+   * doing, or its domain is somebody else's now.
+   */
+  keysReplacedAt?: number;
   /** 停用: by the 站长 (with why), or by its author, who may lift it. */
   stopped: { by: "site" | "author"; at: string; reason: string | null } | null;
 };

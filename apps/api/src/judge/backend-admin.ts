@@ -182,6 +182,23 @@ export async function stopLeftHongbao(env: ApiBindings) {
     );
 }
 
+/** How long a site's 公钥 all changed at once is said to those it matters to. */
+const KEYS_REPLACED_MS = 7 * 24 * 60 * 60_000;
+
+/** When those sites changed all their 公钥 (backend-auth.ts), lately. */
+async function keysReplaced(env: ApiBindings) {
+  const { results } =
+    await env.DB.prepare(`SELECT origin, replaced_at AS at FROM judge_backend_keys
+      WHERE replaced_at > ?`)
+      .bind(Date.now() - KEYS_REPLACED_MS)
+      .all<{ origin: string; at: number }>();
+  const when = new Map(results.map(({ origin, at }) => [origin, at]));
+  return (origin: string) => {
+    const at = when.get(origin);
+    return at === undefined ? {} : { keysReplacedAt: at };
+  };
+}
+
 const IN_USE = 100;
 const JUDGES_NAMED = 3;
 
@@ -189,8 +206,9 @@ const JUDGES_NAMED = 3;
 export async function adminBackends(
   env: ApiBindings,
 ): Promise<AdminJudgeBackends> {
-  const [running, stops] = await Promise.all([
+  const [running, replaced, stops] = await Promise.all([
     runningOnline(env),
+    keysReplaced(env),
     env.DB.prepare(`SELECT id, origin, reason, stopped_at AS stoppedAt, hongbao_stopped_at AS hongbaoStoppedAt
       FROM judge_backend_stops WHERE judge_id = '' AND lifted_at IS NULL ORDER BY stopped_at DESC`).all<
       Omit<AdminJudgeBackends["stopped"][number], "hongbao">
@@ -227,6 +245,7 @@ export async function adminBackends(
           .slice(0, JUDGES_NAMED)
           .map(([id, name]) => ({ id, name })),
         judgeCount: judges.size,
+        ...replaced(origin),
       })),
     stopped: stops.results.map((stop) => ({
       ...stop,
@@ -268,9 +287,10 @@ export async function judgeBackends(
   userId: string,
   judgeId: string,
 ): Promise<JudgeBackend[]> {
-  const [named, running, stops] = await Promise.all([
+  const [named, running, replaced, stops] = await Promise.all([
     sitesNamed(env, userId, judgeId),
     runningOnline(env, judgeId),
+    keysReplaced(env),
     env.DB.prepare(`SELECT origin, judge_id AS judgeId, reason, stopped_at AS stoppedAt FROM judge_backend_stops
       WHERE lifted_at IS NULL AND judge_id IN ('', ?) ORDER BY judge_id DESC`)
       .bind(judgeId)
@@ -302,6 +322,7 @@ export async function judgeBackends(
     return {
       origin,
       ...use,
+      ...replaced(origin),
       stopped: stop
         ? {
             by: stop.judgeId === "" ? "site" : "author",

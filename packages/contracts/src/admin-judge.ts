@@ -87,6 +87,8 @@ export type AdminJudgeBackends = {
     /** The 判定器 they are of, up to 3, and how many in all. */
     judges: { id: string; name: string }[];
     judgeCount: number;
+    /** All its 公钥 were changed at once, in the last 7 days: when. */
+    keysReplacedAt?: number;
   }[];
   /** 停用了的, the newest first. */
   stopped: {

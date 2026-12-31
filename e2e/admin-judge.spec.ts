@@ -1135,6 +1135,7 @@ test.describe("网站管理 · 判定器", () => {
           hongbao: 1,
           judges: [{ id: "three", name: "答题" }],
           judgeCount: 1,
+          keysReplacedAt: Date.now() - 60_000,
         },
       ],
       stopped: [],
@@ -1186,7 +1187,7 @@ test.describe("网站管理 · 判定器", () => {
     const used = page.getByRole("region", { name: "正在用的后端" });
     await expect(used.getByRole("listitem")).toHaveText([
       /https:\/\/game\.example\.com3 个红包 · 矿洞夺宝、抢地盘 等 4 个判定器 · 会推送事件/,
-      /https:\/\/quiz\.example\.com1 个红包 · 答题停用/,
+      /https:\/\/quiz\.example\.com1 个红包 · 答题它的公钥 .+ 全部换过，可能换了主人。停用/,
     ]);
     await shot(page, "admin-backends");
     await used

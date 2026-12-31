@@ -2,6 +2,7 @@ import type { JudgeBackend } from "@hb/contracts";
 import { useRef, useState } from "react";
 import { refused } from "../../lib/activities";
 import { useJudgeBackends, useSetJudgeBackend } from "../../lib/judge";
+import { fullTime } from "../../lib/roster-time";
 import { PageSection, Panel } from "../page/page";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
@@ -74,6 +75,12 @@ export function JudgeBackendsSection({
                     {site.origin}
                   </span>
                   <span className="text-xs text-ink-3">{usageLine(site)}</span>
+                  {site.keysReplacedAt !== undefined && (
+                    <span className="text-xs text-warning">
+                      它的公钥 {fullTime(site.keysReplacedAt)}{" "}
+                      全部换过。不是你换的，就先停用它。
+                    </span>
+                  )}
                   {site.stopped && (
                     <span className="text-xs text-danger [overflow-wrap:anywhere]">
                       {site.stopped.by === "site"

@@ -314,6 +314,29 @@ describe("判定器作者停用", () => {
     expect((await list()).body.items).toEqual([
       { origin: site.at, pushes: true, hongbao: 1, stopped: null },
     ]);
+    // Its 公钥 all changed: said to its author and the 站长, for a week.
+    const replaced = async (at: number) => {
+      await env.DB.prepare(
+        `INSERT INTO judge_backend_keys (origin, keys, fetched_at, tried_at, replaced_at)
+          VALUES (?1, '[]', ?2, ?2, ?2) ON CONFLICT(origin) DO UPDATE SET replaced_at = ?2`,
+      )
+        .bind(site.at, at)
+        .run();
+      return [
+        (await list()).body.items[0]?.keysReplacedAt,
+        (await backends()).inUse.find((use) => use.origin === site.at)
+          ?.keysReplacedAt,
+      ];
+    };
+    const now = Date.now();
+    expect(await replaced(now)).toEqual([now, now]);
+    expect(await replaced(now - 8 * 24 * 60 * 60_000)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    await env.DB.prepare("DELETE FROM judge_backend_keys WHERE origin = ?")
+      .bind(site.at)
+      .run();
     const stranger = await actor();
     expect((await list(stranger)).status).toBe(404);
     expect((await move("stop", site.at, stranger)).status).toBe(404);

@@ -415,6 +415,12 @@ export function JudgeBackends() {
                             .filter(Boolean)
                             .join(" · ")}
                         </span>
+                        {site.keysReplacedAt !== undefined && (
+                          <span className="text-xs text-warning">
+                            它的公钥 {fullTime(site.keysReplacedAt)}{" "}
+                            全部换过，可能换了主人。
+                          </span>
+                        )}
                       </span>
                       <Button
                         size="xs"

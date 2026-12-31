@@ -1003,6 +1003,7 @@ test.describe("判定器广场", () => {
         origin: "https://game.example.com",
         pushes: true,
         hongbao: 2,
+        keysReplacedAt: Date.parse(deployedAt),
         stopped: null,
       },
       {
@@ -1019,7 +1020,11 @@ test.describe("判定器广场", () => {
     await expect(rows.first()).toContainText(
       "2 个进行中的红包在用 · 会推送事件",
     );
+    await expect(rows.first()).toContainText(
+      "全部换过。不是你换的，就先停用它。",
+    );
     await expect(rows.last()).toContainText("现在没有红包在用");
+    await expect(rows.last()).not.toContainText("公钥");
     await expect(rows.last()).toContainText("站长停用了它，原因：乱改结果");
     await expect(rows.last().getByRole("button")).toHaveCount(0);
     await rows.last().scrollIntoViewIfNeeded();
