@@ -9,6 +9,7 @@ import {
   type JudgePage,
   type MyJudgeDetail,
   type MyJudgeVersion,
+  type OwnJudgeUse,
   type SquareJudge,
 } from "../packages/contracts/src";
 import {
@@ -185,6 +186,20 @@ function mineVersion(n: number, opened: number): MyJudgeVersion {
   };
 }
 
+/** What the server tells its author others have of it (§17). */
+function usesOf(mine: MyJudgeDetail): OwnJudgeUse | undefined {
+  if (!mine.listed || mine.takenDown) return undefined;
+  const { publicN, usable } = mine;
+  const kept = mine.versions.find((version) => version.n === publicN);
+  return {
+    mine: usable && !usable.old ? usable.n : null,
+    ...(usable?.old ? { old: true as const } : {}),
+    others: kept && kept.protocol < JUDGE_PROTOCOL ? null : publicN,
+    ...(publicN === null ? { unseen: true as const } : {}),
+    ...(mine.pinned ? { pinned: true as const } : {}),
+  };
+}
+
 type Asked = Awaited<ReturnType<typeof mockSquare>>["asked"];
 
 /** The 广场's reads and one's own 判定器, as the server would answer them. */
@@ -199,8 +214,8 @@ async function mockSquare(page: Page, user: MockUser | null) {
   };
   let mine = mineDetail();
   const state = {
-    get mine() {
-      return mine;
+    get mine(): MyJudgeDetail {
+      return { ...mine, uses: usesOf(mine) };
     },
     set mine(next) {
       mine = next;
@@ -279,11 +294,16 @@ async function mockSquare(page: Page, user: MockUser | null) {
             own: true,
             listed: mine.listed && !mine.takenDown,
             ...(mine.publicN !== null
-              ? {}
+              ? {
+                  version: guessPage.version && {
+                    ...guessPage.version,
+                    n: mine.publicN,
+                  },
+                }
               : mine.usable
                 ? { onlyMine: true as const }
                 : { version: null, versions: [] }),
-            ...(mine.updating !== null ? { updating: mine.updating } : {}),
+            uses: state.mine.uses,
             ...(mine.takenDown ? { takenDown: mine.takenDown } : {}),
           } satisfies JudgePage,
         },
@@ -297,7 +317,7 @@ async function mockSquare(page: Page, user: MockUser | null) {
   await page.route("**/api/me/judges**", (route) => {
     const url = new URL(route.request().url());
     const rest = url.pathname.slice("/api/me/judges".length);
-    if (rest === "") return route.fulfill({ json: { items: [mine] } });
+    if (rest === "") return route.fulfill({ json: { items: [state.mine] } });
     if (rest === `/${MINE}/listing`) {
       const body = route.request().postDataJSON();
       asked.listings.push(body);
@@ -307,7 +327,7 @@ async function mockSquare(page: Page, user: MockUser | null) {
         featurable: body.featurable,
         codePublic: body.listed ? "always" : mine.codePublic,
       };
-      return route.fulfill({ json: { judge: mine } });
+      return route.fulfill({ json: { judge: state.mine } });
     }
     if (rest === `/${MINE}/notice`) {
       const body = route.request().postDataJSON();
@@ -325,7 +345,7 @@ async function mockSquare(page: Page, user: MockUser | null) {
             }
           : null,
       };
-      return route.fulfill({ json: { judge: mine } });
+      return route.fulfill({ json: { judge: state.mine } });
     }
     if (rest.startsWith(`/${MINE}/backends`)) {
       if (route.request().method() === "POST") {
@@ -350,7 +370,8 @@ async function mockSquare(page: Page, user: MockUser | null) {
       }
       return route.fulfill({ json: { items: state.backends } });
     }
-    if (rest === `/${MINE}`) return route.fulfill({ json: { judge: mine } });
+    if (rest === `/${MINE}`)
+      return route.fulfill({ json: { judge: state.mine } });
     if (rest === `/${COPIED}`)
       return route.fulfill({
         json: { judge: { ...mineDetail(), id: COPIED, name: "猜数字" } },
@@ -430,14 +451,10 @@ async function mockSquare(page: Page, user: MockUser | null) {
 
 const member: MockUser = { ...viewer, balance: true, balancePlus: true };
 
-/**
- * 部署并跑测试 puts in 第 2 版, its tests passed; `updating`: whether others
- * wait for it (在更新, §17) or not (精选, §23).
- */
+/** 部署并跑测试 puts in 第 2 版, its tests passed. */
 async function deploysSecond(
   page: Page,
   state: Awaited<ReturnType<typeof mockSquare>>["state"],
-  updating: 2 | null,
 ) {
   await page.route("**/api/judge/check", (route) => {
     const body = route.request().postDataJSON();
@@ -451,7 +468,6 @@ async function deploysSecond(
     };
     state.mine = {
       ...state.mine,
-      updating,
       withdrawable: 2,
       latest: { n: 2, deployedAt, passed: true },
       usable: { n: 2, declarations: null, network: null },
@@ -723,17 +739,37 @@ test.describe("判定器广场", () => {
     await expect(
       page.getByRole("menuitem", { name: "复制用它发红包的链接" }),
     ).toBeVisible();
-    // A newer version waits for its first 红包: others can't use it, and
-    // no link of it is worth passing on.
-    state.mine = { ...state.mine, updating: 2 };
+    // A newer version waits for its first 红包: which one others use, and
+    // when they move on; the button names one's own, and its link is as
+    // good as before.
+    state.mine = {
+      ...state.mine,
+      usable: { n: 2, declarations: null, network: null },
+    };
     await openApp(page, `/judges/${MINE}`);
     await expect(
       page.getByText(
-        "别人暂时用不了：你用第 2 版开放一个红包后，别人就能用这一版。",
+        "别人现在用第 1 版。你用第 2 版开放一个红包后，别人也换到第 2 版。",
       ),
     ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "用它发红包", exact: true }),
+      page.getByRole("link", { name: "用第 2 版发红包", exact: true }),
+    ).toHaveAttribute("href", `/new?judge=${MINE}`);
+    await expect(arrow).toBeVisible();
+    // Theirs is a 旧判定器's: others can't use it, and no link of it is
+    // worth passing on.
+    state.mine = {
+      ...state.mine,
+      versions: [{ ...mineVersion(1, 1), protocol: 4 }],
+    };
+    await openApp(page, `/judges/${MINE}`);
+    await expect(
+      page.getByText(
+        "只有你能用，别人暂时用不了。你用第 2 版开放一个红包后，别人也能用。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "用第 2 版发红包", exact: true }),
     ).toBeVisible();
     await expect(arrow).toHaveCount(0);
     // Taken down: the reason and what it means; nothing to send with.
@@ -778,7 +814,16 @@ test.describe("判定器广场", () => {
     const latest = { n: 3, deployedAt, passed: true };
     const usable = { n: 3, declarations: null, network: null };
     const takenDown = { at: deployedAt, reason: "抄袭别人的判定器" };
-    const cases: [string, Partial<MyJudgeDetail>, string | null, string][] = [
+    const old =
+      "别人暂时用不了。你也要先按新规则重新跑一遍测试，全过以后才能用它发红包。";
+    // What each says under its name; last, what others have of it (§17).
+    const cases: [
+      string,
+      Partial<MyJudgeDetail>,
+      string | null,
+      string,
+      string?,
+    ][] = [
       ["正常的", {}, null, "第 3 版 · 开放过 3 个红包"],
       ["撤下的", { takenDown }, "被站长撤下", "第 3 版 · 开放过 3 个红包"],
       [
@@ -807,17 +852,59 @@ test.describe("判定器广场", () => {
       ],
       [
         "旧规则的",
-        { usable: { ...usable, old: true } },
+        {
+          usable: { ...usable, old: true },
+          uses: { mine: null, others: null, old: true },
+        },
         "旧判定器",
         "第 3 版 · 开放过 3 个红包",
+        old,
       ],
       [
-        "在更新的",
-        { updating: 3, outdated: true },
+        "退到前一版的",
+        { latest: { ...latest, old: true }, usable: { ...usable, n: 2 } },
+        null,
+        "第 3 版是按旧规则写的，发红包时用第 2 版 · 开放过 3 个红包",
+      ],
+      [
+        "别人用不了的",
+        { uses: { mine: 3, others: null }, outdated: true },
         "别人暂时用不了",
         "第 3 版 · 开放过 3 个红包",
+        "只有你能用，别人暂时用不了。你用第 3 版开放一个红包后，别人也能用。",
       ],
-      ["刚写好的", { opened: 0 }, "别人暂时用不了", "第 3 版 · 还没开放过红包"],
+      [
+        "别人用上一版的",
+        { uses: { mine: 3, others: 2 } },
+        null,
+        "第 3 版 · 开放过 3 个红包",
+        "别人现在用第 2 版。你用第 3 版开放一个红包后，别人也换到第 3 版。",
+      ],
+      [
+        "站长固定的",
+        { featured: 2, uses: { mine: 3, others: 2, pinned: true } },
+        "精选",
+        "第 3 版 · 开放过 3 个红包",
+        "别人用的是站长固定的第 2 版。",
+      ],
+      [
+        "刚写好的",
+        { opened: 0, uses: { mine: 3, others: null, unseen: true } },
+        "别人暂时用不了",
+        "第 3 版 · 还没开放过红包",
+        "只有你能用，别人暂时看不到它。你用它开放一个红包后，它才会出现在广场里。",
+      ],
+      [
+        "没进广场的旧写法",
+        {
+          opened: 0,
+          usable: { ...usable, old: true },
+          uses: { mine: null, others: null, old: true, unseen: true },
+        },
+        "旧判定器",
+        "第 3 版 · 还没开放过红包",
+        old.replace("别人暂时用不了", "别人暂时看不到它"),
+      ],
       ["不维护的", { outdated: true }, "过时", "第 3 版 · 开放过 3 个红包"],
       ["精选的", { featured: 3 }, "精选", "第 3 版 · 开放过 3 个红包"],
       [
@@ -842,10 +929,15 @@ test.describe("判定器广场", () => {
       }),
     );
     await openApp(page, "/judges?tab=mine");
-    for (const [name, , standing, line] of cases) {
+    for (const [name, , standing, line, beside] of cases) {
       const row = page.getByRole("link", { name: new RegExp(name) });
       await expect(row).toHaveText(
-        new RegExp(`${name}${standing ?? ""}${line}$`.replaceAll(" ", "\\s")),
+        new RegExp(
+          `${name}${standing ?? ""}${line}${beside ?? ""}$`.replaceAll(
+            " ",
+            "\\s",
+          ),
+        ),
       );
     }
   });
@@ -1208,7 +1300,7 @@ test.describe("判定器广场", () => {
     ).toBeVisible();
   });
 
-  test("自己的判定器页：新部署的一版还没开过红包时，标题下写别人现在用不了和怎么恢复，版本上写谁在用；撤回最新的一版先确认，撤回后别人回到上一版（§17）", async ({
+  test("自己的判定器页：新部署的一版还没开过红包时，标题下写别人用的是哪一版、怎么换过去，版本上写谁在用；撤回最新的一版先确认，撤回后别人照旧（§17）", async ({
     page,
   }) => {
     const { state } = await mockSquare(page, member);
@@ -1217,7 +1309,6 @@ test.describe("判定器广场", () => {
       ...mineDetail(),
       listed: true,
       publicN: 2,
-      updating: 3,
       withdrawable: 3,
       latest: { n: 3, deployedAt, passed: true },
       usable: { n: 3, declarations: null, network: null },
@@ -1230,7 +1321,6 @@ test.describe("判定器广场", () => {
         withdrawn.push(3);
         state.mine = {
           ...state.mine,
-          updating: null,
           withdrawable: null,
           usable: { n: 2, declarations: null, network: null },
           versions: versions.map((version) =>
@@ -1243,7 +1333,7 @@ test.describe("判定器广场", () => {
     await openApp(page, `/judges/${MINE}/edit`);
     await expect(
       page.getByText(
-        "别人暂时用不了：你用第 3 版开放一个红包后，别人就能用这一版。",
+        "别人现在用第 2 版。你用第 3 版开放一个红包后，别人也换到第 3 版。",
       ),
     ).toBeVisible();
     const row = (n: number) =>
@@ -1264,7 +1354,9 @@ test.describe("判定器广场", () => {
     await asking.getByRole("button", { name: "撤回" }).click();
     await expect(asking).toBeHidden();
     expect(withdrawn).toEqual([3]);
-    await expect(page.getByText("别人用的是第 2 版。")).toBeVisible();
+    await expect(
+      page.getByText("别人用的是第 2 版。", { exact: true }),
+    ).toBeVisible();
     await expect(row(3)).toContainText("已撤回");
     await expect(withdrawButton).toHaveCount(0);
   });
@@ -1286,12 +1378,12 @@ test.describe("判定器广场", () => {
     await openApp(page, `/judges/${MINE}/edit`);
     await expect(
       page.getByText(
-        "站长精选了它，用的是第 2 版；你用第 3 版开放一个红包后，自动换成第 3 版。",
+        "站长精选了它。别人现在用第 2 版。你用第 3 版开放一个红包后，别人也换到第 3 版。",
       ),
     ).toBeVisible();
     await expect(
       page.getByText(
-        "部署以后，别人照样用第 2 版；你用新版本开放一个红包后，精选自动换成新版本。",
+        "部署以后，别人照样用第 2 版。你用新版本开放一个红包后，别人也换到新版本。",
       ),
     ).toBeVisible();
     // Opened: the newest is the one others use, and nothing waits.
@@ -1308,7 +1400,9 @@ test.describe("判定器广场", () => {
     state.mine = { ...inFeatures, pinned: true };
     await openApp(page, `/judges/${MINE}/edit`);
     await expect(
-      page.getByText("站长精选了它，固定用第 2 版。", { exact: true }),
+      page.getByText("站长精选了它。别人用的是站长固定的第 2 版。", {
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(page.getByText(/^部署以后，别人/)).toHaveCount(0);
   });
@@ -1317,12 +1411,12 @@ test.describe("判定器广场", () => {
     [
       "写别人照样用哪一版",
       {},
-      "第 2 版只有你能用，别人照样用第 1 版。你用第 2 版开放一个红包后，精选自动换成这一版。",
+      "第 2 版只有你能用，别人照样用第 1 版。你用第 2 版开放一个红包后，别人也换到第 2 版。",
     ],
     [
       "精选的那一版只在旧规则上测试过，写别人暂时用不了",
       { versions: [{ ...mineVersion(1, 1), protocol: 4 }] },
-      "第 2 版只有你能用。别人暂时用不了这个判定器，你用第 2 版开放一个红包后就恢复。",
+      "第 2 版只有你能用，别人暂时用不了这个判定器。你用第 2 版开放一个红包后，别人也能用。",
     ],
     [
       "已撤下，不写别人怎么用，也不让去发红包",
@@ -1345,7 +1439,7 @@ test.describe("判定器广场", () => {
         versions: [mineVersion(1, 1)],
         ...patch,
       };
-      await deploysSecond(page, state, null);
+      await deploysSecond(page, state);
       await openApp(page, `/judges/${MINE}/edit`);
       await deploySecond(page);
       await expect(page.getByText(/第 2 版 · /).first()).toBeVisible();
@@ -1356,35 +1450,48 @@ test.describe("判定器广场", () => {
       ).toHaveCount(says ? 1 : 0);
     });
 
-  test("自己的判定器页：在广场里时部署按钮上写部署后别人要等；部署好了写第 N 版只有你能用，能直接用它发红包（§17）", async ({
-    page,
-  }) => {
-    const { state } = await mockSquare(page, member);
-    state.mine = {
-      ...mineDetail(),
-      listed: true,
-      publicN: 1,
-      versions: [mineVersion(1, 1)],
-    };
-    await deploysSecond(page, state, 2);
-    await openApp(page, `/judges/${MINE}/edit`);
-    await expect(
-      page.getByText(
-        "部署以后，别人要等你用新版本开放一个红包，才能再用这个判定器。",
-      ),
-    ).toBeVisible();
-    // Its versions talk to no server and no page: nothing to keep working.
-    await expect(page.getByText(/改服务器或附带网页时/)).toHaveCount(0);
-    await deploySecond(page);
-    await expect(
-      page.getByText(
-        "第 2 版只有你能用。别人暂时用不了这个判定器，你用第 2 版开放一个红包后就恢复。",
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: "用第 2 版发红包" }),
-    ).toHaveAttribute("href", `/new?judge=${MINE}`);
-  });
+  for (const [name, protocol, before, standing, after] of [
+    [
+      "别人照样用原来那一版，用新版本开放一个红包后换过去",
+      JUDGE_PROTOCOL,
+      "部署以后，别人照样用第 1 版。你用新版本开放一个红包后，别人也换到新版本。",
+      "别人现在用第 1 版。你用第 2 版开放一个红包后，别人也换到第 2 版。",
+      "第 2 版只有你能用，别人照样用第 1 版。你用第 2 版开放一个红包后，别人也换到第 2 版。",
+    ],
+    [
+      "原来那一版只在旧规则上测试过，写别人要等",
+      4,
+      "部署以后，别人要等你用新版本开放一个红包，才能用这个判定器。",
+      "只有你能用，别人暂时用不了。你用第 2 版开放一个红包后，别人也能用。",
+      "第 2 版只有你能用，别人暂时用不了这个判定器。你用第 2 版开放一个红包后，别人也能用。",
+    ],
+  ] as const)
+    test(`自己的判定器页：在广场里时，部署按钮上和部署好以后写别人用哪一版：${name}（§17）`, async ({
+      page,
+    }) => {
+      const { state } = await mockSquare(page, member);
+      state.mine = {
+        ...mineDetail(),
+        listed: true,
+        publicN: 1,
+        versions: [{ ...mineVersion(1, 1), protocol }],
+      };
+      await deploysSecond(page, state);
+      await openApp(page, `/judges/${MINE}/edit`);
+      await expect(page.getByText(before)).toBeVisible();
+      // A version others may not use any more is not marked as theirs.
+      await expect(page.getByText("别人用的是这一版")).toHaveCount(
+        protocol === JUDGE_PROTOCOL ? 1 : 0,
+      );
+      // Its versions talk to no server and no page: nothing to keep working.
+      await expect(page.getByText(/改服务器或附带网页时/)).toHaveCount(0);
+      await deploySecond(page);
+      await expect(page.getByText(after)).toBeVisible();
+      await expect(page.getByText(standing, { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "用第 2 版发红包" }),
+      ).toHaveAttribute("href", `/new?judge=${MINE}`);
+    });
 
   test("开放过红包、会联网的判定器：部署新版本和写一个新的时，都提醒让旧版照样能用", async ({
     page,
@@ -1411,11 +1518,16 @@ test.describe("判定器广场", () => {
     ).toBeVisible();
   });
 
-  test("作者在更新的判定器（§17）：卡上和判定器页把用它发红包换成原因，判定器页写等哪一版；发红包里也挑不了", async ({
+  test("旧判定器有了新版本、还没用它开过红包时（§17）：卡上和判定器页把用它发红包换成原因，判定器页写为什么、等哪一版；发红包里也挑不了", async ({
     page,
   }) => {
     await mockSquare(page, member);
-    const updating: SquareJudge = { ...guess, featured: false, updating: 3 };
+    const updating: SquareJudge = {
+      ...guess,
+      featured: false,
+      old: true,
+      updating: 3,
+    };
     await page.route("**/api/judges**", (route) => {
       const url = new URL(route.request().url());
       const rest = url.pathname.slice("/api/judges".length);
@@ -1434,7 +1546,7 @@ test.describe("判定器广场", () => {
     await card.getByRole("link", { name: "查看" }).click();
     await expect(
       page.getByText(
-        "作者部署了新的第 3 版，用它开放一个红包以后，大家才能再用这个判定器。",
+        "原来的版本是按旧规则写的，不能再用来发新红包。作者部署了新的第 3 版，用它开放一个红包以后，大家就能用。",
       ),
     ).toBeVisible();
     const header = page.locator("header").filter({
@@ -1454,6 +1566,126 @@ test.describe("判定器广场", () => {
     await expect(picked).toContainText("作者正在更新，暂时用不了");
     await expect(picked.getByRole("button", { name: "用这个" })).toHaveCount(0);
   });
+
+  for (const [name, patch, button, beside, link] of [
+    [
+      "别人还在用上一版",
+      { uses: { mine: 3, others: 2 } },
+      "用第 3 版",
+      "别人现在用第 2 版。你用第 3 版开放一个红包后，别人也换到第 3 版。",
+      true,
+    ],
+    [
+      "别人暂时用不了",
+      { old: true, updating: 3, uses: { mine: 3, others: null } },
+      "用第 3 版",
+      "只有你能用，别人暂时用不了。你用第 3 版开放一个红包后，别人也能用。",
+      false,
+    ],
+  ] as [string, Partial<SquareJudge>, string, string, boolean][])
+    test(`作者在广场和选判定器的窗口里看自己的判定器：标我的，写别人的情况，能直接发，用的是自己最新的一版：${name}（§17.3）`, async ({
+      page,
+    }) => {
+      const { state } = await mockSquare(page, member);
+      // 我的 read before the last deploy still has 第 2 版; its own read has
+      // 第 3 版, which is what goes in.
+      const versionOf = (n: number) => ({
+        n,
+        declarations: null,
+        network: null,
+      });
+      state.mine = {
+        ...mineDetail(),
+        listed: true,
+        opened: 1,
+        publicN: 2,
+        latest: { n: 3, deployedAt, passed: true },
+        usable: versionOf(3),
+        versions: [mineVersion(3, 0), mineVersion(2, 1), mineVersion(1, 0)],
+      };
+      await page.route("**/api/me/judges", (route) =>
+        route.fulfill({
+          json: { items: [{ ...state.mine, usable: versionOf(2) }] },
+        }),
+      );
+      const code = "export function judge() { return { ok: false, v: 3 }; }";
+      const read: string[] = [];
+      await page.route(`**/api/me/judges/${MINE}/versions/*`, (route) => {
+        const n = new URL(route.request().url()).pathname.split("/").at(-1);
+        read.push(n ?? "");
+        return route.fulfill({
+          json: {
+            code,
+            tests: '{ "tests": [] }',
+            versions: {
+              next: 4,
+              versions: [
+                {
+                  n: 3,
+                  fingerprint: sha256(code),
+                  at: deployedAt,
+                  testsDigest: sha256('{ "tests": [] }'),
+                  passed: true,
+                  protocol: JUDGE_PROTOCOL,
+                },
+              ],
+            },
+            declarations: null,
+          },
+        });
+      });
+      const own: SquareJudge = {
+        ...guess,
+        id: MINE,
+        name: "我的猜谜",
+        author: { ...maker, username: "me" },
+        featured: false,
+        ...patch,
+      };
+      await page.route("**/api/judges?**", (route) =>
+        route.fulfill({ json: { items: [own, guess], nextCursor: null } }),
+      );
+      await openApp(page, "/judges");
+      const cardOf = (text: string) =>
+        page.getByRole("article").filter({ hasText: text });
+      const card = cardOf("我的猜谜");
+      await expect(card.getByText("我的", { exact: true })).toBeVisible();
+      await expect(card.getByText(beside, { exact: true })).toBeVisible();
+      await expect(card).not.toContainText("作者");
+      await expect(
+        card.getByRole("link", { name: `${button}发红包`, exact: true }),
+      ).toHaveAttribute("href", `/new?judge=${MINE}`);
+      // Its link is worth passing on only while others can use it.
+      await expect(
+        card.getByRole("button", { name: "用它发红包的更多做法" }),
+      ).toHaveCount(link ? 1 : 0);
+      // Another's is as it was.
+      await expect(
+        cardOf("猜数字").getByText("我的", { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        cardOf("猜数字").getByRole("link", { name: "用它发红包" }),
+      ).toBeVisible();
+      await card
+        .getByRole("link", { name: `${button}发红包`, exact: true })
+        .click();
+      await expect(page.getByText("我的 · 第 3 版")).toBeVisible();
+      expect(read).toEqual(["3"]);
+      // The same from the 发红包 window.
+      await openApp(page, "/new");
+      await page.getByRole("button", { name: /^代码判定/ }).click();
+      await page.getByRole("button", { name: /去判定器广场挑一个/ }).click();
+      const square = page.getByRole("dialog", { name: "判定器广场" });
+      await square.getByRole("button", { name: "大家做的" }).click();
+      const picked = square
+        .getByRole("article")
+        .filter({ hasText: "我的猜谜" });
+      await expect(picked.getByText(beside, { exact: true })).toBeVisible();
+      await picked.getByRole("button", { name: button, exact: true }).click();
+      await expect(square).toBeHidden();
+      await expect(page.getByText("我的 · 第 3 版")).toBeVisible();
+      expect(new Set(read)).toEqual(new Set(["3"]));
+    });
 
   test("子页面的返回（§17.5）：判定器页标题上面是 ‹ 判定器广场；从广场点进来的退回去，页签照旧；直接打开的去判定器广场", async ({
     page,
@@ -1509,7 +1741,9 @@ test.describe("判定器广场", () => {
     expect(asked.listings.at(-1)).toEqual({ listed: true, featurable: false });
     await expect(join).toHaveAttribute("aria-checked", "true");
     await expect(
-      page.getByText("还没有开放过红包的版本，广场上暂时看不到它。"),
+      page.getByText(
+        "只有你能用，别人暂时看不到它。你用它开放一个红包后，它才会出现在广场里。",
+      ),
     ).toBeVisible();
     await join.click();
     const leave = page.getByRole("dialog", { name: "退出判定器广场？" });

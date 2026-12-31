@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { useMyJudges, useSquareJudges } from "../../lib/judge";
 import { useIdentity } from "../../lib/session";
-import { JudgeMark } from "../judges/judge-bits";
+import { JudgeMark, ownUseWords } from "../judges/judge-bits";
 import { SquareJudgeCard } from "../judges/square-card";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
@@ -47,17 +47,24 @@ function standingOf(judge: MyJudge): { text: string; tone: ChipTone } | null {
       ? { text: "已撤回", tone: "neutral" }
       : { text: "测试没过", tone: "danger" };
   if (judge.usable.old) return { text: "旧判定器", tone: "neutral" };
-  // A new version waits for its first 红包 (§17), or the first one does.
-  if (
-    judge.updating ||
-    (judge.listed && judge.featured === null && judge.opened === 0)
-  )
+  // None others may use yet (§17); the row says what lets them.
+  if (judge.uses?.others === null)
     return { text: "别人暂时用不了", tone: "warning" };
   if (judge.outdated) return { text: "过时", tone: "neutral" };
   if (judge.featured !== null) return { text: "精选", tone: "gold" };
   if (!judge.listed) return { text: "没加入广场", tone: "neutral" };
   return null;
 }
+
+/** Why 发红包 takes an older version than the last one deployed. */
+const passedOver = (latest: NonNullable<MyJudge["latest"]>) =>
+  latest.old
+    ? "是按旧规则写的"
+    : latest.held
+      ? "用的新写法还没有开放"
+      : latest.passed
+        ? "已撤回"
+        : "测试没过";
 
 /**
  * 第 3 版 · 开放过 2 个红包; when 发红包 takes an older one, why:
@@ -67,7 +74,7 @@ function lineOf({ latest, usable, takenDown, opened }: MyJudge) {
   if (!latest) return null;
   const version =
     usable && usable.n < latest.n && !takenDown
-      ? `第 ${latest.n} 版${latest.passed ? "已撤回" : "测试没过"}，发红包时用第\u00a0${usable.n}\u00a0版`
+      ? `第 ${latest.n} 版${passedOver(latest)}，发红包时用第\u00a0${usable.n}\u00a0版`
       : `第 ${latest.n} 版`;
   return {
     version,
@@ -79,6 +86,7 @@ function lineOf({ latest, usable, takenDown, opened }: MyJudge) {
 function MyJudgeRow({ judge }: { judge: MyJudge }) {
   const standing = standingOf(judge);
   const line = lineOf(judge);
+  const beside = judge.uses && ownUseWords(judge.uses);
   return (
     <li>
       <Squircle radius={radius.row}>
@@ -110,6 +118,7 @@ function MyJudgeRow({ judge }: { judge: MyJudge }) {
                 <span className="inline-block">{line.used}</span>
               </span>
             )}
+            {beside && <span className="text-xs text-ink-2">{beside}</span>}
           </span>
           <ChevronRight
             className="size-5 shrink-0 text-ink-3"
@@ -153,8 +162,13 @@ function Square({ userId }: { userId: string | null }) {
     "recent",
     "used",
   ]);
-  const featured = useSquareJudges("featured", "recent", tab === "featured");
-  const all = useSquareJudges("all", sort, tab === "all");
+  const featured = useSquareJudges(
+    userId,
+    "featured",
+    "recent",
+    tab === "featured",
+  );
+  const all = useSquareJudges(userId, "all", sort, tab === "all");
   const mine = useMyJudges(userId, tab === "mine");
   const square = tab === "all" ? all : featured;
   const cards = square.data?.pages.flatMap((page) => page.items) ?? [];

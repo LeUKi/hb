@@ -88,6 +88,21 @@ async function get<T>(path: string, user?: Actor) {
   return { status: response.status, body: (await response.json()) as T };
 }
 
+/** As if version `n` last ran on protocol 4, before shares went away. */
+const ranOnOldRules = (id: string, n = 1) =>
+  env.DB.batch([
+    env.DB.prepare(`INSERT INTO judge_checks (id, user_id, protocol, fingerprint, tests_digest, passed, kind, created_at, finished_at)
+      SELECT ?, j.author_id, 4, v.fingerprint, v.tests_digest, 1, 'rerun', v.checked_at, v.checked_at
+      FROM judge_versions v JOIN judges j ON j.id = v.judge_id WHERE v.judge_id = ? AND v.n = ?`).bind(
+      crypto.randomUUID(),
+      id,
+      n,
+    ),
+    env.DB.prepare(
+      "UPDATE judge_versions SET protocol = 4 WHERE judge_id = ? AND n = ?",
+    ).bind(id, n),
+  ]);
+
 const listed = (id: string) =>
   setMyJudgeListing(bindings, author.id, id, {
     listed: true,
@@ -212,6 +227,14 @@ describe("判定器广场", () => {
       onlyMine: true,
       version: { n: 2, code: second },
       versions: [],
+    });
+    // Out of the 广场 there is nothing others have; in it, not seen yet.
+    expect((await pageOf()).uses).toBeUndefined();
+    await listed(judge.id);
+    expect((await pageOf()).uses).toEqual({
+      mine: 2,
+      others: null,
+      unseen: true,
     });
     // 第 1 版 opens a 红包: the version others would use, as they see it.
     await opened(judge);
@@ -508,18 +531,7 @@ describe("another's 判定器 (§15.3)", () => {
 
   it("shows a 旧判定器 in the 广场, marked, and lets no one else use it until its author runs it on the new rules (multi-prize §3.6)", async () => {
     const judge = await shared();
-    // As if 第 1 版 last ran on protocol 4, before shares went away.
-    await env.DB.batch([
-      env.DB.prepare(`INSERT INTO judge_checks (id, user_id, protocol, fingerprint, tests_digest, passed, kind, created_at, finished_at)
-        SELECT ?, j.author_id, 4, v.fingerprint, v.tests_digest, 1, 'rerun', v.checked_at, v.checked_at
-        FROM judge_versions v JOIN judges j ON j.id = v.judge_id WHERE v.judge_id = ? AND v.n = 1`).bind(
-        crypto.randomUUID(),
-        judge.id,
-      ),
-      env.DB.prepare(
-        "UPDATE judge_versions SET protocol = 4 WHERE judge_id = ? AND n = 1",
-      ).bind(judge.id),
-    ]);
+    await ranOnOldRules(judge.id);
     await refreshJudgeStats(bindings);
     const all = await get<SquareJudgeList>("/judges?tab=all");
     expect(all.body.items.find((item) => item.id === judge.id)).toMatchObject({
@@ -551,7 +563,7 @@ describe("another's 判定器 (§15.3)", () => {
     // 第 2 版 never opened a 红包: none picks it anew meanwhile (§17).
     await check(author, unique(), TESTS, { id: judge.id });
     await expect(borrow(judge.id, someone, 2)).rejects.toMatchObject({
-      code: "JUDGE_UPDATING",
+      code: "JUDGE_NOT_FOUND",
     });
     await setMyJudgeListing(bindings, author.id, judge.id, {
       listed: false,
@@ -579,8 +591,9 @@ describe("another's 判定器 (§15.3)", () => {
   });
 });
 
-// 新版本先由作者发红包 (docs/judge-square-design.md §17): a newer version
-// that has not opened a 红包 holds others off it; 撤回 takes the newest back.
+// 新版本先由作者发红包 (docs/judge-square-design.md §17): others keep the
+// version they have until a newer one opens a 红包; 撤回 takes the newest
+// back.
 describe("在更新 and 撤回 (§17)", () => {
   async function shared() {
     const judge = await made();
@@ -620,52 +633,209 @@ describe("在更新 and 撤回 (§17)", () => {
       bindings,
     );
 
-  it("holds others off it while the newest version has not opened a 红包; a draft that has the old one keeps it; opening the newest lets them in", async () => {
+  it("keeps others on the version they have while a newer one has not opened a 红包, says so to its author, and moves them on once it opens one", async () => {
     const judge = await shared();
     const keeper = await sender();
     const kept = await borrow(judge.id, keeper);
     const second = unique();
     await check(author, second, TESTS, { id: judge.id });
+    const third = unique();
+    await check(author, third, TESTS, { id: judge.id });
     await refreshJudgeStats(bindings);
-    const all = await get<SquareJudgeList>("/judges?tab=all");
-    expect(all.body.items.find((item) => item.id === judge.id)).toMatchObject({
-      updating: 2,
+    const cardFor = async (reader?: Actor) => {
+      const all = await get<SquareJudgeList>("/judges?tab=all", reader);
+      return all.body.items.find((item) => item.id === judge.id);
+    };
+    for (const card of [await cardFor(), await cardFor(keeper)]) {
+      expect(card).toBeDefined();
+      expect(card?.updating).toBeUndefined();
+      expect(card?.uses).toBeUndefined();
+    }
+    // Its author's card says what others have beside their own.
+    expect((await cardFor(author))?.uses).toEqual({ mine: 3, others: 1 });
+    const pageOf = async (reader?: Actor) =>
+      (await get<{ judge: JudgePage }>(`/judges/${judge.id}`, reader)).body
+        .judge;
+    const seen = await pageOf();
+    expect(seen).toMatchObject({ version: { n: 1, code: judge.code } });
+    expect(seen.updating).toBeUndefined();
+    expect(seen.uses).toBeUndefined();
+    const own = await pageOf(author);
+    expect(own).toMatchObject({ version: { n: 1 } });
+    expect(own.uses).toEqual({ mine: 3, others: 1 });
+    expect(own.updating).toBeUndefined();
+    expect(await getMyJudge(bindings, author.id, judge.id)).toMatchObject({
+      publicN: 1,
+      updating: null,
+      usable: { n: 3 },
+      uses: { mine: 3, others: 1 },
+      withdrawable: 3,
     });
+    const mine = async () =>
+      (await listMyJudges(bindings, author.id)).find(
+        (item) => item.id === judge.id,
+      );
+    expect((await mine())?.uses).toEqual({ mine: 3, others: 1 });
+    // Picked anew and opened, as before the deploys; the newer ones are not
+    // others' yet, asked for by hand either.
+    const other = await sender();
+    const picked = await borrow(judge.id, other);
+    expect(picked.config.judge).toMatchObject({ version: 1 });
+    await openActivity(bindings, picked.id, other.id, picked.version);
+    for (const n of [2, 3])
+      await expect(borrow(judge.id, other, n)).rejects.toMatchObject({
+        code: "JUDGE_NOT_FOUND",
+      });
+    // The version it opens is the one others move on to, at once; 第 3 版
+    // waits on.
+    await opened({ id: judge.id, code: second });
+    expect(await getMyJudge(bindings, author.id, judge.id)).toMatchObject({
+      publicN: 2,
+      updating: null,
+      withdrawable: 3,
+    });
+    expect(await pageOf()).toMatchObject({ version: { n: 2, code: second } });
+    expect((await pageOf(author)).uses).toEqual({ mine: 3, others: 2 });
+    await opened({ id: judge.id, code: third });
+    expect(await getMyJudge(bindings, author.id, judge.id)).toMatchObject({
+      publicN: 3,
+      updating: null,
+      withdrawable: null,
+    });
+    expect((await pageOf(author)).uses).toEqual({ mine: 3, others: 3 });
     expect(
-      (await get<{ judge: JudgePage }>(`/judges/${judge.id}`)).body.judge,
-    ).toMatchObject({ updating: 2, version: { n: 1 } });
+      (await borrow(judge.id, await sender(), 3)).config.judge,
+    ).toMatchObject({ version: 3 });
+    // Picked before: told of the newer one, and it opens as it was.
+    expect(
+      (await getManagedActivity(bindings, kept.id, keeper.id)).judgeSource,
+    ).toMatchObject({ newer: 3 });
+    await openActivity(bindings, kept.id, keeper.id, kept.version);
+  });
+
+  it("holds others off a 旧判定器 while its author's new version has not opened a 红包, and says why; opening it lets them in", async () => {
+    const judge = await shared();
+    await ranOnOldRules(judge.id);
+    const usesNow = async () =>
+      (await listMyJudges(bindings, author.id)).find(
+        (item) => item.id === judge.id,
+      )?.uses;
+    // Neither its author nor others, till it runs on the new rules.
+    expect(await usesNow()).toEqual({ mine: null, others: null, old: true });
+    const second = unique();
+    await check(author, second, TESTS, { id: judge.id });
+    await refreshJudgeStats(bindings);
+    const cardFor = async (reader?: Actor) => {
+      const all = await get<SquareJudgeList>("/judges?tab=all", reader);
+      return all.body.items.find((item) => item.id === judge.id);
+    };
+    expect(await cardFor()).toMatchObject({ old: true, updating: 2 });
+    expect((await cardFor())?.uses).toBeUndefined();
+    expect((await cardFor(author))?.uses).toEqual({ mine: 2, others: null });
+    const pageOf = async (reader?: Actor) =>
+      (await get<{ judge: JudgePage }>(`/judges/${judge.id}`, reader)).body
+        .judge;
+    expect(await pageOf()).toMatchObject({ updating: 2, version: { n: 1 } });
+    expect((await pageOf(author)).uses).toEqual({ mine: 2, others: null });
     expect(await getMyJudge(bindings, author.id, judge.id)).toMatchObject({
       publicN: 1,
       updating: 2,
       withdrawable: 2,
     });
-    // 我的 says so as well.
+    expect(await usesNow()).toEqual({ mine: 2, others: null });
+    for (const n of [1, 2])
+      await expect(borrow(judge.id, await sender(), n)).rejects.toMatchObject({
+        code: "JUDGE_UPDATING",
+        message:
+          "原来的版本是按旧规则写的，不能再用来发新红包，要等作者用新版本开放一个红包后才能用。",
+      });
+    await opened({ id: judge.id, code: second });
+    // At once, though its numbers are of the last run.
+    expect(await usesNow()).toEqual({ mine: 2, others: 2 });
+    const page = await pageOf();
+    expect(page.updating).toBeUndefined();
+    expect(page.old).toBeUndefined();
+    expect(page.version?.n).toBe(2);
+    expect((await cardFor())?.old).toBeUndefined();
+    expect(
+      (await borrow(judge.id, await sender(), 2)).config.judge,
+    ).toMatchObject({ version: 2 });
+  });
+
+  it("gives its author the version they may open a 红包 with, one before a newer 旧判定器 too (§17.3)", async () => {
+    const judge = await shared();
+    const second = unique();
+    await check(author, second, TESTS, { id: judge.id });
+    await opened({ id: judge.id, code: second });
+    await refreshJudgeStats(bindings);
+    // Both of the old rules, then 第 1 版 run again on the new ones.
+    await ranOnOldRules(judge.id, 2);
     const mine = async () =>
       (await listMyJudges(bindings, author.id)).find(
         (item) => item.id === judge.id,
       );
-    expect(await mine()).toMatchObject({ updating: 2 });
+    expect(await mine()).toMatchObject({
+      latest: { n: 2, passed: true, old: true },
+      usable: { n: 1 },
+      uses: { mine: 1, others: 1 },
+    });
+    expect((await mine())?.usable?.old).toBeUndefined();
+    await ranOnOldRules(judge.id);
+    expect(await mine()).toMatchObject({ usable: { n: 2, old: true } });
+    expect((await mine())?.uses).toEqual({
+      mine: null,
+      others: null,
+      old: true,
+    });
+  });
+
+  it("says others wait where 站长精选 follows a 旧判定器, or has a version whose tests run again failed (§17, §23)", async () => {
+    const judge = await shared();
+    await env.DB.prepare(
+      "INSERT INTO judge_features (judge_id, n, position, created_by, created_at, updated_at) VALUES (?, 1, 0, ?, ?, ?)",
+    )
+      .bind(judge.id, admin.id, Date.now(), Date.now())
+      .run();
+    await ranOnOldRules(judge.id);
+    const second = unique();
+    await check(author, second, TESTS, { id: judge.id });
+    const card = async () =>
+      (await get<SquareJudgeList>("/judges")).body.items.find(
+        (item) => item.id === judge.id,
+      );
+    expect(await card()).toMatchObject({ old: true, updating: 2 });
     await expect(borrow(judge.id, await sender())).rejects.toMatchObject({
       code: "JUDGE_UPDATING",
-      message: "作者正在更新这个判定器，要等作者用新版本开放一个红包后才能用。",
     });
-    // Picked before: saved again and opened, as it was.
-    await openActivity(bindings, kept.id, keeper.id, kept.version);
+    const pin = (n: number, pinned: number) =>
+      env.DB.prepare(
+        "UPDATE judge_features SET n = ?, pinned = ? WHERE judge_id = ?",
+      )
+        .bind(n, pinned, judge.id)
+        .run();
+    // Pinned, no new version moves it.
+    await pin(1, 1);
+    expect(await card()).toMatchObject({ old: true });
+    expect((await card())?.updating).toBeUndefined();
+    await pin(1, 0);
     await opened({ id: judge.id, code: second });
-    // At once, though its numbers are of the last run.
-    expect((await mine())?.updating).toBeUndefined();
-    expect(await getMyJudge(bindings, author.id, judge.id)).toMatchObject({
-      publicN: 2,
-      updating: null,
-      withdrawable: null,
-    });
-    const page = (await get<{ judge: JudgePage }>(`/judges/${judge.id}`)).body
-      .judge;
-    expect(page.updating).toBeUndefined();
-    expect(page.version?.n).toBe(2);
-    expect(
-      (await borrow(judge.id, await sender(), 2)).config.judge,
-    ).toMatchObject({ version: 2 });
+    expect((await card())?.old).toBeUndefined();
+    expect((await card())?.updating).toBeUndefined();
+    // The one it has fails its tests run again: 我的 says so as the 广场 does.
+    const third = unique();
+    await check(author, third, TESTS, { id: judge.id });
+    await pin(3, 1);
+    const again = await check(author, third, FAILING, { id: judge.id });
+    expect(again.body.check.passed).toBe(false);
+    await refreshJudgeStats(bindings);
+    const uses = { mine: 2, others: null, pinned: true };
+    const mine = (await listMyJudges(bindings, author.id)).find(
+      (item) => item.id === judge.id,
+    );
+    expect(mine).toMatchObject({ featured: 3, usable: { n: 2 } });
+    expect(mine?.uses).toEqual(uses);
+    const own = (await get<SquareJudgeList>("/judges", author)).body.items;
+    expect(own.find((item) => item.id === judge.id)?.uses).toEqual(uses);
   });
 
   it("keeps others on the version before one written with 事件处理函数 until the 站长 lets them open those (judge-hooks §9)", async () => {
@@ -685,18 +855,54 @@ describe("在更新 and 撤回 (§17)", () => {
     });
     const deployed = await check(author, second, tests, { id: judge.id });
     expect(deployed.body.check).toMatchObject({ passed: true });
+    const mine = async () =>
+      (await listMyJudges(bindings, author.id)).find(
+        (item) => item.id === judge.id,
+      );
     const of = async () => {
-      const { publicN, updating } = await getMyJudge(
+      const { publicN, usable, uses } = await getMyJudge(
         bindings,
         author.id,
         judge.id,
       );
-      return { publicN, updating };
+      return { publicN, usable: usable?.n, uses };
     };
-    expect(await of()).toEqual({ publicN: 1, updating: 2 });
-    // Not one they wait for either, while it is nobody else's to open.
+    const waiting = { publicN: 1, usable: 2, uses: { mine: 2, others: 1 } };
+    expect(await of()).toEqual(waiting);
+    // Its author may not open it either then: theirs is the one before too.
+    const closed = { publicN: 1, usable: 1, uses: { mine: 1, others: 1 } };
+    for (const level of [0, 1]) {
+      await judgeSettings({ hooks_level: level });
+      expect(await of()).toEqual(closed);
+      expect((await mine())?.latest).toMatchObject({ n: 2, held: true });
+    }
+    // The 站长 may from level 1, and is told why others stay.
+    const owner = async (usage: "current" | "legacy") =>
+      env.DB.prepare(
+        "UPDATE merchants SET usage_status = ? WHERE author_id = ? AND kind = 'platform'",
+      )
+        .bind(usage, author.id)
+        .run();
+    await env.DB.prepare(`INSERT INTO merchants (id, author_id, request_id, request_digest, client_id, label, mode, kind, created_at, updated_at)
+      VALUES (?, ?, ?, 'digest', '1', '平台应用', 'real', 'platform', ?, ?)`)
+      .bind(
+        crypto.randomUUID(),
+        author.id,
+        crypto.randomUUID(),
+        Date.now(),
+        Date.now(),
+      )
+      .run();
+    await owner("current");
+    expect(await of()).toEqual({
+      ...waiting,
+      uses: { ...waiting.uses, held: true },
+    });
+    expect((await mine())?.latest?.held).toBeUndefined();
+    await judgeSettings({ hooks_level: 0 });
+    expect(await of()).toEqual(closed);
     await judgeSettings({ hooks_level: 1 });
-    expect(await of()).toEqual({ publicN: 1, updating: null });
+    await owner("legacy");
     await judgeSettings({ hooks_level: 3 });
     const draft = await createActivity(bindings, author.id, {
       requestId: crypto.randomUUID(),
@@ -707,7 +913,7 @@ describe("在更新 and 撤回 (§17)", () => {
     });
     await openActivity(bindings, draft.id, author.id, draft.version);
     await judgeSettings({ hooks_level: 1 });
-    expect(await of()).toEqual({ publicN: 1, updating: null });
+    expect(await of()).toEqual(closed);
     await expect(borrow(judge.id, await sender(), 2)).rejects.toMatchObject({
       code: "JUDGE_NOT_FOUND",
     });
@@ -720,9 +926,13 @@ describe("在更新 and 撤回 (§17)", () => {
     )
       .bind(judge.id, admin.id, Date.now(), Date.now())
       .run();
-    expect(await of()).toEqual({ publicN: 1, updating: null });
+    expect(await of()).toEqual(closed);
     await judgeSettings({ hooks_level: 2 });
-    expect(await of()).toEqual({ publicN: 2, updating: null });
+    expect(await of()).toEqual({
+      publicN: 2,
+      usable: 2,
+      uses: { mine: 2, others: 2 },
+    });
     expect(
       (await borrow(judge.id, await sender(), 2)).config.judge,
     ).toMatchObject({ version: 2 });
@@ -747,6 +957,26 @@ describe("在更新 and 撤回 (§17)", () => {
     const keeper = await sender();
     const kept = await borrow(judge.id, keeper);
     expect(kept.config.judge).toMatchObject({ version: 1 });
+    // Its author's own page names the one that waits.
+    const ownPage = async () =>
+      (await get<{ judge: JudgePage }>(`/judges/${judge.id}`, author)).body
+        .judge;
+    expect(await ownPage()).toMatchObject({ version: { n: 1 } });
+    expect((await ownPage()).uses).toEqual({ mine: 2, others: 1 });
+    const pin = (pinned: number) =>
+      env.DB.prepare("UPDATE judge_features SET pinned = ? WHERE judge_id = ?")
+        .bind(pinned, judge.id)
+        .run();
+    await pin(1);
+    const pinned = { mine: 2, others: 1, pinned: true };
+    expect((await ownPage()).uses).toEqual(pinned);
+    const mine = await listMyJudges(bindings, author.id);
+    expect(mine.find((item) => item.id === judge.id)?.uses).toEqual(pinned);
+    const own = await get<SquareJudgeList>("/judges", author);
+    expect(own.body.items.find((item) => item.id === judge.id)?.uses).toEqual(
+      pinned,
+    );
+    await pin(0);
     // 第 2 版 is not others' yet, asked for by hand either.
     await expect(borrow(judge.id, await sender(), 2)).rejects.toMatchObject({
       code: "JUDGE_NOT_FOUND",
@@ -806,7 +1036,7 @@ describe("在更新 and 撤回 (§17)", () => {
     expect(
       after.versions.find((version) => version.n === 2)?.withdrawnAt,
     ).toEqual(expect.any(String));
-    // Others are back on 第 1 版.
+    // Others are on 第 1 版 as they were.
     expect((await borrow(judge.id, await sender())).config.judge).toMatchObject(
       { version: 1 },
     );

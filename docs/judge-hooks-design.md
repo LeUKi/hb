@@ -146,7 +146,7 @@
 | 2 大家能用 | 站长 | 所有人 |
 | 3 全部开放 | 所有人 | 所有人 |
 
-站长指收平台款的那个账号。停在 0、1 时，判定器广场和精选给别人的仍是上一个能用的版本（`version-sql.ts` 的 `openToOthersSql`），站长先试不会把别人换过去。调低只管新开的，进行中的红包照常走完。
+站长指收平台款的那个账号。停在 0、1 时，判定器广场和精选给别人的仍是上一个能用的版本（`version-sql.ts` 的 `openToOthersSql`），站长先试不会把别人换过去，站长自己的判定器上写明这一点；别的作者调低以后暂时开放不了用新写法的那一版，“用它发红包”给他们前面能用的一版（[判定器广场](judge-square-design.md) 17.3）。调低只管新开的，进行中的红包照常走完。
 
 **数据库**：迁移 0103 重建了 `judge_wakes`、`judge_wake_moves`、`activity_announcements`，加了 `judge_timers`、`judge_events`、`judge_notices_due`、`judge_run_failures`、`judge_backend_keys`、`judge_backend_stops`。以前的 API 照样能写这些表，所以先迁移、再换 API。
 

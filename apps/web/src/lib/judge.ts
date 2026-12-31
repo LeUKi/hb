@@ -159,6 +159,8 @@ export function useJudgeCheck(userId: string) {
           void queryClient.invalidateQueries({
             queryKey: balanceKeys.hongbao(identity),
           });
+          // One's own there says which version it is on, and others (§17).
+          void queryClient.invalidateQueries({ queryKey: judgeSquareKey });
           // A deploy makes a 判定器, or a version of one: read again before
           // the deploy is done, so its result and the new version's params
           // show together.
@@ -210,20 +212,26 @@ export function useMyJudge(userId: string | null, judgeId: string | null) {
   });
 }
 
-/** 判定器广场 (docs/judge-square-design.md §8, §15): public reads. */
+/** 判定器广场 (docs/judge-square-design.md §8, §15): anyone may read it. */
 export const judgeSquareKey = ["judge-square"] as const;
 
 /**
  * 站长精选 (one list, in the 站长's order) or 大家做的 (最近, 用得最多),
- * twenty a page.
+ * twenty a page, this viewer's own marked.
  */
 export function useSquareJudges(
+  viewerId: string | null,
   tab: "featured" | "all",
   sort: "recent" | "used",
   enabled = true,
 ) {
   return useInfiniteQuery({
-    queryKey: [...judgeSquareKey, tab, tab === "all" ? sort : null] as const,
+    queryKey: [
+      ...judgeSquareKey,
+      tab,
+      tab === "all" ? sort : null,
+      viewerId,
+    ] as const,
     enabled,
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) =>

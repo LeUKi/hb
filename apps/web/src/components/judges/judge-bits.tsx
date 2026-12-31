@@ -3,6 +3,7 @@ import type {
   JudgeNetworkEntry,
   JudgeParam,
   JudgeStats,
+  OwnJudgeUse,
   SquareJudge,
 } from "@hb/contracts";
 import { formatCount } from "@hb/contracts";
@@ -275,3 +276,49 @@ export function ParamTags({
     </Squircle>
   );
 }
+
+/**
+ * One's own beside what others have (judge-square §17), in the same words on
+ * its card, its pages and in 我的: what others use while its author has a
+ * newer version, or that they can't, and what moves them on. Null when both
+ * use the same one.
+ */
+export function ownUseWords(uses: OwnJudgeUse) {
+  const { mine, others, old, unseen, pinned, held } = uses;
+  if (mine === null && old)
+    return `${unseen ? "别人暂时看不到它" : "别人暂时用不了"}。你也要先按新规则重新跑一遍测试，全过以后才能用它发红包。`;
+  if (mine === null && held)
+    return `${unseen ? "别人暂时看不到它" : "别人暂时用不了"}。它用的新写法还没有开放，你也暂时不能用它发红包。`;
+  if (mine === null)
+    return unseen
+      ? "还没有开放过红包的版本，广场上暂时看不到它。"
+      : "别人暂时用不了。你也要先部署一个测试全过的版本，才能用它发红包。";
+  // Pinned at one they may use, raising 判定器新写法 does not move them.
+  if (held && mine !== others && !(pinned && others !== null))
+    return `“判定器新写法”调到“大家能用”以前，第 ${mine} 版只有你能用。${
+      others !== null
+        ? `别人现在用第 ${others} 版。`
+        : unseen
+          ? "别人暂时看不到它。"
+          : "别人暂时用不了。"
+    }`;
+  if (unseen)
+    return "只有你能用，别人暂时看不到它。你用它开放一个红包后，它才会出现在广场里。";
+  if (others === null)
+    return pinned
+      ? "只有你能用，别人暂时用不了。"
+      : `只有你能用，别人暂时用不了。你用第 ${mine} 版开放一个红包后，别人也能用。`;
+  if (mine <= others) return null;
+  return pinned
+    ? `别人用的是站长固定的第 ${others} 版。`
+    : `别人现在用第 ${others} 版。你用第 ${mine} 版开放一个红包后，别人也换到第 ${mine} 版。`;
+}
+
+/**
+ * The version its author sends with, for the button to name: only when it
+ * is newer than what others have.
+ */
+export const ownNewer = (uses: OwnJudgeUse | undefined) =>
+  uses?.mine != null && !uses.unseen && uses.mine > (uses.others ?? 0)
+    ? uses.mine
+    : undefined;

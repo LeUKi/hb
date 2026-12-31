@@ -15,9 +15,31 @@ export const openToOthersSql = (v: string) =>
   `(json_type(${v}.declarations, '$.hooks') IS NULL
     OR (SELECT hooks_level FROM judge_settings WHERE id = 'global') >= 2)`;
 
+/**
+ * SQL: whether its author may open a 红包 with judge_versions row `v`, as it
+ * is written: with hooks, the 站长 one level sooner (opening.ts
+ * CODE_OPENING_ALLOWED).
+ */
+export const openToAuthorSql = (v: string) =>
+  `(json_type(${v}.declarations, '$.hooks') IS NULL
+    OR (SELECT hooks_level FROM judge_settings WHERE id = 'global') >=
+      CASE WHEN EXISTS(SELECT 1 FROM judges oj JOIN merchants op ON op.author_id = oj.author_id
+        WHERE oj.id = ${v}.judge_id AND op.kind = 'platform' AND op.usage_status = 'current') THEN 1 ELSE 2 END)`;
+
 /** SQL: judge_versions row `v` passed on a protocol 红包 still open on. */
-const passedSql = (v: string) =>
+export const passedSql = (v: string) =>
   `${v}.passed = 1 AND ${v}.protocol >= ${JUDGE_OLDEST_PROTOCOL} AND ${openToOthersSql(v)}`;
+
+/**
+ * SQL: the version of a 判定器 (its id an expression) its author opens a
+ * 红包 with: the newest that passed, not withdrawn — one they may open
+ * first, then one on a protocol 红包 still open on, else a 旧判定器's, whose
+ * tests run again before.
+ */
+export const authorVersionSql = (judge: string) =>
+  `(SELECT av.n FROM judge_versions av WHERE av.judge_id = ${judge} AND av.passed = 1 AND av.withdrawn_at IS NULL
+    ORDER BY av.protocol >= ${JUDGE_OLDEST_PROTOCOL} AND ${openToAuthorSql("av")} DESC,
+      av.protocol >= ${JUDGE_OLDEST_PROTOCOL} DESC, av.n DESC LIMIT 1)`;
 
 /** SQL: judge_versions row `v` opened a 红包 that counts. */
 const openedSql = (v: string) =>
