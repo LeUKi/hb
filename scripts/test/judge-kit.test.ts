@@ -856,8 +856,8 @@ describe("npm run replay", () => {
       "✗ 记录里还没有种子：红包结束后才公开，到时候再下载一次完整记录",
     ]);
     expect(unsealed.exitCode).toBe(1);
-    await expect(replayWith({ ...records, protocol: 6 })).rejects.toThrow(
-      "记录是第 6 版协议，这个开发包只认第 1 到第 5 版：换一个新的开发包再重放",
+    await expect(replayWith({ ...records, protocol: 7 })).rejects.toThrow(
+      "记录是第 7 版协议，这个开发包只认第 1 到第 5 版：换一个新的开发包再重放",
     );
 
     // The last, so the pool before the others is as it was.

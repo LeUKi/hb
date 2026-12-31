@@ -12,7 +12,6 @@ import {
   openActivity,
   updateActivity,
 } from "../src/activities/service";
-import { judgeRecords } from "../src/judge/records";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
   type Actor,
@@ -20,6 +19,7 @@ import {
   check,
   coded,
   give,
+  judgeRecords,
   judgeSettings,
   plus,
   rejects,

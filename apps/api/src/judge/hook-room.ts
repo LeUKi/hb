@@ -9,7 +9,12 @@ import {
   ldcTotalMinor,
   maxEachOf,
 } from "@hb/contracts";
-import type { Json, Submission } from "../../../../kit/judge";
+import type {
+  Json,
+  PlayerAnswer,
+  Submission,
+  View,
+} from "../../../../kit/judge";
 import {
   type HookPerson,
   type HookReading,
@@ -251,6 +256,22 @@ export const writeRecord = (
   ...(moved.short ? { short: minorOf(moved.short, unit) } : {}),
   ...(moved.cut ? { cut: moved.cut } : {}),
 });
+
+/** writeRecord's, as it comes back: with an alone run's, whose it is. */
+export type StoredWrite = {
+  id?: number;
+  add: number;
+  settle: boolean;
+  same?: true;
+  state?: Json;
+  view?: View | null;
+  link?: string | null;
+  notify?: true;
+  last?: true;
+  timers?: Record<string, number | null>;
+  reminders?: PlayerAnswer["reminders"];
+  message?: string;
+};
 
 /** The same JSON, written the same way: what a code gives back unchanged. */
 export const sameJson = (one: Json, other: Json) =>

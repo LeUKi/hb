@@ -8,11 +8,13 @@ import {
   type JudgeInput,
 } from "@hb/contracts";
 import { expect } from "vitest";
+import type { JudgeRecords } from "../../../kit/judge";
 import { app } from "../src/app";
 import { adjustBalance } from "../src/balance/ledger";
 import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
+import { recordFile } from "../src/judge/record-file";
 import { sha256Hex } from "../src/security/crypto";
 
 // 代码判定红包's tests share these: people, 网站设置 and 判定器设置, a 红包
@@ -195,6 +197,11 @@ export async function seal(activityId: string, meta: Record<string, unknown>) {
 
 /** Code of its own, so its 判定器 and 用量 rows are this test's alone. */
 export const unique = (code = JUDGE) => `${code}// ${crypto.randomUUID()}\n`;
+
+/** 下载完整记录, read as its sender's file is. */
+export const judgeRecords = async <T = JudgeRecords>(
+  ...asked: Parameters<typeof recordFile>
+): Promise<T> => new Response(await recordFile(...asked)).json();
 
 export async function rejects(action: Promise<unknown>, code: string) {
   await expect(action).rejects.toMatchObject({ code });

@@ -13,7 +13,6 @@ import {
   openActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
-import { judgeRecords } from "../src/judge/records";
 import { findJudgeRow } from "../src/judge/storage";
 import { sha256Hex } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
@@ -24,6 +23,7 @@ import {
   check,
   coded,
   give,
+  judgeRecords,
   judgeSettings,
   origin,
   plus,

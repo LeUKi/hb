@@ -5,7 +5,6 @@ import { submissionsOf } from "../../../kit/runtime/index.mjs";
 import { claimActivity } from "../src/activities/claim-service";
 import { createActivity, openActivity } from "../src/activities/service";
 import { ownStanding } from "../src/judge/ledger";
-import { judgeRecords } from "../src/judge/records";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
   type Actor,
@@ -14,6 +13,7 @@ import {
   check,
   coded,
   give,
+  judgeRecords,
   judgeSettings,
   plus,
   rejects,

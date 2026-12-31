@@ -8,6 +8,7 @@ import type {
   HookNetwork,
   HookOpening,
   HookPlayer,
+  HookRecords,
   HookTestCase,
   HookTestStep,
   HookTools,
@@ -22,6 +23,7 @@ import type {
   Params,
   PlayersInput,
   Random,
+  RecordedRun,
   SetupTools,
   Submission,
   SubmitInput,
@@ -472,6 +474,10 @@ export function aloneInput(
   hook: HookName,
   next: { now: number; title?: string } & Record<string, unknown>,
 ): HookInput | PlayersInput;
+export function dueInput(
+  due: { person: HookPerson; due: HookTimer[] }[],
+): { player: HookPlayer; due: HookTimer[] }[];
+export function dropDue(due: { person: HookPerson; due: HookTimer[] }[]): void;
 export function hookSeeds(
   scenario: HookScenario,
   hook: HookName,
@@ -550,6 +556,11 @@ export function hookReminders(
   tests: readonly HookTest[],
   bytes?: number,
 ): string[];
+/** One of simulate.json's steps: a test's, without expect. In words, or null. */
+export function hookStepProblem(
+  step: unknown,
+  names: readonly HookName[],
+): string | null;
 /** “第 2 步（onUserSubmit，小明）”. */
 export function hookStepName(
   index: number,
@@ -1530,7 +1541,7 @@ export function judgeNext(
 // records.mjs
 /** hongbao.unit, step and points as the site gave the code (LDC's for older files). */
 export function unitsOfRecords(
-  records: JudgeRecords,
+  records: Pick<JudgeRecords, "protocol" | "hongbao">,
 ): Pick<Submission["hongbao"], "unit" | "step" | "points">;
 export function submissionsOf(records: JudgeRecords): Submission[];
 /** What each judgment and each wake() was given, in the order they ran. */
@@ -1545,5 +1556,15 @@ export function givenOf(records: JudgeRecords): (
 export function answersOf(
   ran:
     | JudgeRecords["judgments"][number]
-    | NonNullable<JudgeRecords["wakes"]>[number],
+    | NonNullable<JudgeRecords["wakes"]>[number]
+    | RecordedRun,
 ): FetchAnswer[];
+/** HookRecords.protocol. */
+export const HOOK_RECORDS: 6;
+/** What each run of a judge.js with hooks was given and answered, one at a time. */
+export function runsOf(records: HookRecords): Generator<{
+  run: RecordedRun;
+  input: HookInput;
+  seeds: HookSeeds;
+  reading: HookReading | { error: { kind: "invalid"; detail: string } };
+}>;

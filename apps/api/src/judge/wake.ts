@@ -176,20 +176,43 @@ async function playersOf(
 }
 
 /**
- * Every 到点执行 that ran, in order, each answer as the code wrote it, for
- * 下载 and a replay (§3); `inSteps`: 分 in the unit the code counts in.
+ * How many judgments or runs 下载完整记录 reads at a time: each may have some
+ * 300 KB, a query answers 50 MB, and a Worker holds 128.
  */
-export async function wakesOf(
+export const RECORD_PAGE = 50;
+
+/**
+ * Every 到点执行 that ran, in order, each answer as the code wrote it, for
+ * 下载 and a replay (§3); `inSteps`: 分 in the unit the code counts in. A page
+ * at a time, as they are asked for.
+ */
+export async function* wakesOf(
   env: ApiBindings,
   activityId: string,
+  inSteps: (minor: number) => number,
+): AsyncGenerator<NonNullable<JudgeRecords["wakes"]>[number]> {
+  let after = 0;
+  for (;;) {
+    const page = await wakesAfter(env, activityId, after, inSteps);
+    yield* page;
+    const last = page.at(-1);
+    if (!last || page.length < RECORD_PAGE) return;
+    after = last.n;
+  }
+}
+
+async function wakesAfter(
+  env: ApiBindings,
+  activityId: string,
+  after: number,
   inSteps: (minor: number) => number,
 ): Promise<NonNullable<JudgeRecords["wakes"]>> {
   const [ran, moves] = await Promise.all([
     env.DB.prepare(`SELECT n, due_at AS dueAt, ran_at AS at, judged_before AS after, title,
         state_ciphertext AS stateCiphertext, view, wake_at AS wakeAt, notices, reveal, ends,
         fetches_ciphertext AS fetchesCiphertext
-      FROM judge_wakes WHERE activity_id = ? AND ran_at IS NOT NULL ORDER BY n`)
-      .bind(activityId)
+      FROM judge_wakes WHERE activity_id = ? AND ran_at IS NOT NULL AND n > ? ORDER BY n LIMIT ?`)
+      .bind(activityId, after, RECORD_PAGE)
       .all<{
         n: number;
         dueAt: number;
@@ -205,8 +228,10 @@ export async function wakesOf(
         fetchesCiphertext: string | null;
       }>(),
     env.DB.prepare(`SELECT m.n, u.external_id AS externalId, m.add_minor AS added, m.message, m.notify, m.last
-      FROM judge_wake_moves m JOIN users u ON u.id = m.user_id WHERE m.activity_id = ? ORDER BY m.n, m.position`)
-      .bind(activityId)
+      FROM judge_wake_moves m JOIN users u ON u.id = m.user_id WHERE m.activity_id = ?1
+        AND m.n IN (SELECT n FROM judge_wakes WHERE activity_id = ?1 AND ran_at IS NOT NULL AND n > ?2 ORDER BY n LIMIT ?3)
+      ORDER BY m.n, m.position`)
+      .bind(activityId, after, RECORD_PAGE)
       .all<{
         n: number;
         externalId: string;

@@ -33,7 +33,6 @@ import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
 import { settleEnded } from "../src/judge/ledger";
-import { judgeRecords } from "../src/judge/records";
 import {
   adminOverview,
   failingDay,
@@ -94,6 +93,7 @@ import {
   actor as codeActor,
   coded,
   plus as codePlus,
+  judgeRecords,
   judgeSettings,
   seal,
 } from "./code-fixtures";

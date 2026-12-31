@@ -72,13 +72,14 @@ import {
 } from "./judges";
 import { myJudgmentCursor, myJudgments } from "./mine";
 import { judgedPeople, readPeopleCursor } from "./people";
+import { recordFile } from "./record-file";
 import {
   judgePeople,
   judgePerson,
   judgeRecordFacts,
   judgeTimeline,
 } from "./record-views";
-import { judgeRecords, listFailures } from "./records";
+import { listFailures } from "./records";
 import {
   readJudgeSettings,
   recentJudgeSettingChanges,
@@ -587,9 +588,8 @@ export const judgeRoutes = new Hono<ApiContext>()
   .get("/me/activities/:id/judge-records", async (c) => {
     const session = await requireAuth(c);
     const id = c.req.param("id");
-    const records = await judgeRecords(c.env, id, session.user.id);
     // A file to save, not an RPC answer: its state is any JSON.
-    return new Response(JSON.stringify(records), {
+    return new Response(await recordFile(c.env, id, session.user.id), {
       headers: {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Disposition": `attachment; filename="judge-records-${id}.json"`,

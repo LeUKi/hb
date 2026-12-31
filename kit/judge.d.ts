@@ -1495,3 +1495,58 @@ export interface JudgeRecords {
     fetches?: RecordedFetch[];
   }[];
 }
+
+/**
+ * 用事件处理函数写的判定器，红包作者下载的完整记录：每次执行交给代码的输入，加上代码的
+ * 回答；npm run replay 拿它逐次重放核对。玩家、已结算的、剩余奖池和数据都由前面的执行推出来，
+ * 不重复写。
+ */
+export interface HookRecords
+  extends Pick<JudgeRecords, "params" | "paramsSealed" | "hongbao" | "raises"> {
+  /** 这种记录的编号。旧的开发包读到 6，会说要换一个新的开发包 */
+  protocol: 6;
+  /** judge.js 导出了哪些事件处理函数 */
+  hooks: HookName[];
+  /** 联网的红包：哪个事件处理函数能请求哪些地址 */
+  network?: Partial<Record<HookName, string[]>>;
+  /** 按执行的先后 */
+  runs: RecordedRun[];
+  /** 总是空的，给旧的开发包看 */
+  judgments: [];
+}
+
+/** 一次执行。没有写入任何东西的（出错、refuse、retryAfter）不在里面。 */
+export interface RecordedRun {
+  hook: HookName;
+  /** HookInput.now */
+  at: number;
+  /** 那时的红包标题 */
+  title: string;
+  /** 有提交的人的：谁，第几次（从 0），提交的原话，链接参数，从哪里来的 */
+  user?: Omit<HookPlayer, "pending" | "state">;
+  input?: string;
+  param?: string;
+  source?: SubmitInput["source"];
+  /** onBackendUserEvent：在后端的哪一次推送里 */
+  eventId?: string;
+  /** 没有提交的人的：第几次，从 1；本来该什么时候执行 */
+  n?: number;
+  dueAt?: number;
+  /** onUserTimer：谁的哪几个定时到期了 */
+  due?: { id: number; keys: string[] }[];
+  raises?: RaiseInput["raises"];
+  event?: BackendEvent;
+  reason?: EndInput["reason"];
+  events?: BackendEvent[];
+  canRetry?: boolean;
+  /** 代码的回答，写了什么就有什么 */
+  answer: RecordedAnswer;
+  /** 联网：这一次发出的请求和拿到的返回，按先后 */
+  fetches?: RecordedFetch[];
+}
+
+/** 写回来的数据和收到时一样的，不再存一份：sameState 是 true，没有 state。 */
+export type RecordedAnswer = Omit<HookAnswer, "players"> & {
+  sameState?: true;
+  players?: (PlayerAnswer & { sameState?: true })[];
+};

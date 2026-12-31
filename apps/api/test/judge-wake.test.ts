@@ -32,7 +32,6 @@ import {
   judgeRecordFacts,
   judgeTimeline,
 } from "../src/judge/record-views";
-import { judgeRecords } from "../src/judge/records";
 import { NetworkSession } from "../src/judge/session";
 import { runWake } from "../src/judge/wake";
 import {
@@ -49,6 +48,7 @@ import {
   check,
   coded,
   give,
+  judgeRecords,
   judgeSettings,
   origin,
   plus,

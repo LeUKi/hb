@@ -25,7 +25,6 @@ import {
 import { app } from "../src/app";
 import type { ApiBindings } from "../src/env";
 import { judgeTimeline } from "../src/judge/record-views";
-import { judgeRecords } from "../src/judge/records";
 import { createMerchant } from "../src/payments/merchants";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
@@ -35,6 +34,7 @@ import {
   check,
   coded,
   give,
+  judgeRecords,
   judgeSettings,
   origin,
   plus,

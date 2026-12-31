@@ -6,6 +6,19 @@
 // recorded answer as the site moved them (ledger.mjs), wake()'s among them
 // (docs/judge-wake-design.md §3).
 import {
+  advanceHook,
+  aloneInput,
+  closeHookScenario,
+  dropDue,
+  dueInput,
+  hookAnswerProblem,
+  hookSeeds,
+  raiseHookScenario,
+  startHookScenario,
+  submitInput,
+} from "./hook-scenario.mjs";
+import { HOOKS, readHookAnswer } from "./hooks.mjs";
+import {
   advance,
   advanceLedger,
   advanceWake,
@@ -16,6 +29,9 @@ import {
   unitFieldsOf,
 } from "./scenario.mjs";
 import { LEDGER_PROTOCOL, readVerdict, readWake } from "./verdict.mjs";
+
+/** The number of the records of a judge.js written with hooks (HookRecords). */
+export const HOOK_RECORDS = 6;
 
 /**
  * What a judgment's requests, or a wake()'s, got (协议第 9 节), as a test writes its answers
@@ -156,4 +172,111 @@ export function givenOf(records) {
     ]),
     ...wakeUntil(records.judgments.length),
   ];
+}
+
+/** An answer as the site read it: what it said was as given, given back. */
+function recordedReading(scenario, { hook, answer, canRetry, user }) {
+  const { sameState, players, ...rest } = answer;
+  return readHookAnswer(
+    {
+      ...rest,
+      ...(sameState ? { state: scenario.state } : {}),
+      ...(players
+        ? {
+            players: players.map(({ sameState: same, ...player }) => ({
+              ...player,
+              ...(same
+                ? { state: scenario.people.get(player.id)?.state ?? null }
+                : {}),
+            })),
+          }
+        : {}),
+    },
+    hook,
+    { ...(user ? { selfId: user.id } : {}), canRetry: canRetry === true },
+  );
+}
+
+/**
+ * The same of a judge.js written with hooks (docs/judge-hooks-design.md §6):
+ * each run in turn, `{ run, input, seeds, reading }`, `reading` what the
+ * site read of its recorded answer, or `{ error }`. The 红包 moves on by it
+ * when the next is asked for, so where a replay differs once the rest is
+ * still given what the site gave it. One at a time: each input has everyone
+ * in it.
+ */
+export function* runsOf(records) {
+  const { hongbao } = records;
+  const scenario = startHookScenario({
+    hooks: records.hooks,
+    hongbao: {
+      total: hongbao.total,
+      openedAt: hongbao.openedAt,
+      endsAt: hongbao.endsAt,
+      units: unitsOfRecords(records),
+      ...(hongbao.maxEach !== undefined ? { maxEach: hongbao.maxEach } : {}),
+    },
+    params: records.params ?? {},
+    hongbaoId: hongbao.id,
+    secret: hongbao.seed,
+  });
+  const raised = [...(records.raises ?? [])];
+  for (const run of records.runs) {
+    const { hook, at, title, user, input = "", param = null } = run;
+    while (raised.length > 0 && raised[0].at <= at)
+      raiseHookScenario(scenario, raised.shift().amount);
+    if (HOOKS[hook] === "end" && !scenario.ending)
+      closeHookScenario(scenario, run.reason, at);
+    const { attempts: _attempts, ...who } = user ?? {};
+    const known = user && scenario.people.get(user.id);
+    // What a backend pushes says only who: the rest is as they were then.
+    if (known) known.user = who;
+    const due = (run.due ?? []).flatMap(({ id, keys }) => {
+      const person = scenario.people.get(id);
+      return person
+        ? [
+            {
+              person,
+              due: person.timers.filter(({ key }) => keys.includes(key)),
+            },
+          ]
+        : [];
+    });
+    const { raises, event, reason, events, canRetry } = run;
+    const asked = user
+      ? submitInput(scenario, {
+          user: who,
+          input,
+          param,
+          source: run.source,
+          now: at,
+          title,
+        })
+      : aloneInput(scenario, hook, {
+          now: at,
+          title,
+          ...(hook === "onUserTimer" ? { timers: dueInput(due) } : {}),
+          ...(raises ? { raises } : {}),
+          ...(event ? { event } : {}),
+          ...(HOOKS[hook] === "end" ? { reason, events, canRetry } : {}),
+        });
+    const { player } = asked;
+    const read = recordedReading(scenario, run);
+    const problem =
+      "error" in read
+        ? null
+        : hookAnswerProblem(scenario, hook, read, { now: at, self: player });
+    const reading = problem
+      ? { error: { kind: "invalid", detail: problem } }
+      : read;
+    yield {
+      run,
+      input: asked,
+      seeds: hookSeeds(scenario, hook, player),
+      reading,
+    };
+    if ("error" in reading) continue;
+    dropDue(due);
+    advanceHook(scenario, hook, reading, { at, player, input: asked.input });
+  }
 }

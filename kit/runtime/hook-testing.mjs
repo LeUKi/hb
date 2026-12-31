@@ -336,6 +336,19 @@ function stepProblem(step, names, alone) {
   );
 }
 
+/**
+ * One of simulate.json's steps: a test's, without expect. As stepProblem, in
+ * words or null.
+ */
+export const hookStepProblem = (step, names) =>
+  isObject(step) && step.expect !== undefined
+    ? "模拟的一步没有 expect：对结果的测试写在 tests.json 里"
+    : stepProblem(
+        isObject(step) ? { ...step, expect: {} } : step,
+        names,
+        false,
+      );
+
 const TEST_KEYS = [
   "name",
   "now",

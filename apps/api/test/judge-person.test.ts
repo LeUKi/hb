@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { submissionsOf } from "../../../kit/runtime/index.mjs";
 import { claimActivity } from "../src/activities/claim-service";
 import { createActivity, openActivity } from "../src/activities/service";
-import { judgeRecords } from "../src/judge/records";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
   type Actor,
@@ -12,6 +11,7 @@ import {
   check,
   coded,
   give,
+  judgeRecords,
   judgeSettings,
   plus,
   settings,

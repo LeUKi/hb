@@ -15,7 +15,6 @@ import {
 } from "../src/activities/service";
 import { app } from "../src/app";
 import { sweepKeys } from "../src/judge/keys";
-import { judgeRecords } from "../src/judge/records";
 import { NetworkSession } from "../src/judge/session";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
@@ -25,6 +24,7 @@ import {
   check,
   coded,
   give,
+  judgeRecords,
   judgeSettings,
   origin,
   plus,

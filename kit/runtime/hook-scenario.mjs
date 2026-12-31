@@ -201,6 +201,17 @@ export function aloneInput(scenario, hook, { now, title, ...more }) {
   return { ...base, players: waitingPeople(scenario).map(hookPlayer), ...more };
 }
 
+/** onUserTimer's `timers`: whose are due, `[{ person, due }]` (nextTimer). */
+export const dueInput = (due) =>
+  due.map((item) => ({ player: hookPlayer(item.person), due: item.due }));
+/** Those told of are due no more, whatever becomes of the answer's own. */
+export function dropDue(due) {
+  for (const item of due)
+    item.person.timers = item.person.timers.filter(
+      (timer) => !item.due.includes(timer),
+    );
+}
+
 /** A run's seeds: a submission's, the opening's, or the `runs` + 1-th's. */
 export function hookSeeds(scenario, hook, player) {
   const { hongbaoId, secret, runs } = scenario;
@@ -467,14 +478,7 @@ export async function runHook(
     : aloneInput(scenario, hook, {
         now,
         title,
-        ...(hook === "onUserTimer"
-          ? {
-              timers: due.due.map((item) => ({
-                player: hookPlayer(item.person),
-                due: item.due,
-              })),
-            }
-          : {}),
+        ...(hook === "onUserTimer" ? { timers: dueInput(due.due) } : {}),
         ...more,
       });
   const { player } = asked;
@@ -498,12 +502,7 @@ export async function runHook(
   if ("error" in reading) return { ...ran, reading };
   if (reading.refuse !== null || reading.retryAfter !== null)
     return { ...ran, reading };
-  // Those told of are due no more, whatever becomes of the answer's own.
-  if (hook === "onUserTimer")
-    for (const item of due.due)
-      item.person.timers = item.person.timers.filter(
-        (timer) => !item.due.includes(timer),
-      );
+  if (hook === "onUserTimer") dropDue(due.due);
   const problem = hookAnswerProblem(scenario, hook, reading, {
     now,
     self: player,
