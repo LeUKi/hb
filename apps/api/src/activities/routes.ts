@@ -58,6 +58,7 @@ import {
 } from "./claim-queries";
 import { findPeople, findPerson } from "./claim-scope";
 import { VIA_HEADER } from "./claim-service";
+import { drawBehind } from "./draw-storage";
 import { ActivityError, activityNotFound } from "./errors";
 import { humanCheckOf, passesHumanCheck } from "./human-check";
 import { LIVE_USER_HEADER } from "./live";
@@ -355,11 +356,11 @@ export const activityRoutes = new Hono<ApiContext>()
     const activity = await findActivity(c.env, id);
     // A draft too (05 §5): nobody has taken part in it yet.
     if (!activity) activityNotFound();
-    const object = activityObject(c.env, id);
-    await object.fetch(
-      `https://activity.internal/internal/activities/${id}/refresh`,
-      { method: "POST" },
-    );
+    if (drawBehind(activity))
+      await activityObject(c.env, id).fetch(
+        `https://activity.internal/internal/activities/${id}/refresh`,
+        { method: "POST" },
+      );
     return c.json({
       registration: await getCurrentRegistration(c.env, id, session.user.id),
     });

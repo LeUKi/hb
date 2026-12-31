@@ -85,6 +85,18 @@ import {
   RANDOM_VERSION,
 } from "./activities/random-proof";
 import {
+  admitDrawEntry,
+  type DrawEntry,
+  ENTRY_TRIES,
+  type EntryAnswer,
+  type EntryFailure,
+  type EntryWritten,
+  entryAnswer,
+  entryAnswers,
+  entryBusy,
+  writeDrawEntries,
+} from "./activities/registration-service";
+import {
   openScheduled,
   precheckScheduled,
   SCHEDULE_PRECHECK_MS,
@@ -338,10 +350,11 @@ function mutationError(error: unknown) {
 }
 
 /**
- * A claim that goes the whole way in the line (not open yet, a timed draw):
- * its answer, its error, or decided while it waited (null).
+ * A claim that goes the whole way in the line (not open yet): its answer,
+ * its error, decided while it waited (null), or a 限时开奖 opened by then,
+ * whose sign-ups go their own way ("draw").
  */
-type ClaimTurn = { response: Response } | { error: unknown } | null;
+type ClaimTurn = { response: Response } | { error: unknown } | "draw" | null;
 
 /**
  * How a waiting share ended: as its turn's batch made it (one written with
@@ -351,6 +364,15 @@ type Allocated =
   | BatchAllocation
   | "cancelled"
   | { written: string; answered: Promise<Map<string, ClaimAnswer> | null> };
+
+/**
+ * How a waiting sign-up's turn left it, one that is in with the answers read
+ * for its turn's; `error`: the turn could not be made at all.
+ */
+type Entered =
+  | Exclude<EntryWritten, { written: string }>
+  | { written: string; answered: Promise<Map<string, EntryAnswer> | null> }
+  | { error: unknown };
 
 /** A draft whose time to open has come (docs/scheduled-opening-design.md §4). */
 const openingDue = (row: ActivityRow | undefined) =>
@@ -388,6 +410,15 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private allocationTurn = false;
   /** About how long a turn takes, for the waiting's estimate. */
   private allocationMs = 800;
+  /** 限时开奖's checked sign-ups waiting to be written (enter), in order. */
+  private entries: {
+    entry: DrawEntry;
+    settle: (written: Entered) => void;
+  }[] = [];
+  /** A turn for them is in the line already. */
+  private entryTurn = false;
+  /** A refresh waiting its turn, for all who ask before it (refreshInLine). */
+  private refreshWaiting: Promise<void> | null = null;
   /**
    * 一批一起写 (docs/programmable-hongbao-design.md §3): protocol 5
    * submissions let in and waiting, in order; each one's turn judges it
@@ -1809,6 +1840,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       input,
       humanVerified,
     );
+    if (submission === "draw")
+      return this.signUp(id, userId, input, humanVerified, sentVia);
     const checkedAt = Date.now();
     // Decided by its checks: its row says how, with no turn.
     if (submission && submission.outcome !== "pending")
@@ -1864,19 +1897,145 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     }
     const outcome = await this.serialize(async (): Promise<ClaimTurn> => {
       try {
-        // Not checked outside (not open yet, a timed draw): all of it here.
+        // Not checked outside (not open yet): all of it here.
         if (await claimDecided(this.env, id, userId)) return null;
         // Its time has come and the alarm is not in yet: opened now, so
         // the first to try is not told it is not open (§4).
         await this.openDue(id);
+        const row = await findActivity(this.env, id);
+        if (row?.openedAt && row.drawState !== null) return "draw";
         return { response: await answer() };
       } catch (error) {
         return { error };
       }
     });
     if (outcome === null) return answer();
+    if (outcome === "draw")
+      return this.signUp(id, userId, input, humanVerified, sentVia);
     if ("error" in outcome) return mutationError(outcome.error);
     return outcome.response;
+  }
+
+  /**
+   * A 限时开奖's sign-up (docs/claim-capacity-design.md §3 限时开奖的报名):
+   * checked outside the line and answered there when that decides it; let
+   * in, it waits for a turn that writes it with the others waiting (enter).
+   * One whose write lost to a change since (the 红包 over or edited, their
+   * own attempt elsewhere) is checked again, which says so.
+   */
+  private async signUp(
+    id: string,
+    userId: string,
+    input: ClaimActivityInput,
+    humanVerified: boolean,
+    via?: ClaimVia,
+  ) {
+    const startedAt = Date.now();
+    let lineMs = 0;
+    let failure: EntryFailure | undefined;
+    for (let tries = 0; tries < ENTRY_TRIES; tries += 1) {
+      const admitted = await admitDrawEntry(this.env, id, userId, input, {
+        humanVerified,
+        via,
+        failure,
+      });
+      if ("answer" in admitted) {
+        // Past its close, the alarm not in yet: set for now.
+        if (admitted.behind) this.ctx.waitUntil(this.armDraw(id));
+        return this.claimed(id, userId, input, admitted.answer);
+      }
+      const { entry } = admitted;
+      const checkedAt = Date.now();
+      const made = await this.enter(id, entry);
+      lineMs += Date.now() - checkedAt;
+      if (made === "again") {
+        failure = undefined;
+        continue;
+      }
+      if ("error" in made) throw made.error;
+      if ("failed" in made) {
+        failure = made;
+        continue;
+      }
+      // As a claim's: how long its checks took and how long it waited.
+      console.log("claim_timing", {
+        activityId: id,
+        checkMs: Date.now() - startedAt - lineMs,
+        lineMs,
+        outcome: "registered",
+      });
+      const known = (await made.answered)?.get(made.written);
+      return this.claimed(
+        id,
+        userId,
+        input,
+        known?.result ?? (await entryAnswer(this.env, entry, made.written)),
+        { cooldown: known?.cooldown, drawArmed: true },
+      );
+    }
+    throw entryBusy();
+  }
+
+  /** A checked sign-up's place: written with up to CLAIM_BATCH others. */
+  private enter(id: string, entry: DrawEntry) {
+    return new Promise<Entered>((settle) => {
+      this.entries.push({ entry, settle });
+      this.takeEntryTurn(id);
+    });
+  }
+
+  /** One turn of the line for the waiting sign-ups, then the next if any. */
+  private takeEntryTurn(id: string) {
+    if (this.entryTurn) return;
+    this.entryTurn = true;
+    void this.serialize(async () => {
+      this.entryTurn = false;
+      const batch = this.entries.splice(0, CLAIM_BATCH);
+      if (batch.length === 0) return;
+      let made: (EntryWritten | { error: unknown })[];
+      try {
+        made = await writeDrawEntries(
+          this.env,
+          batch.map((item) => item.entry),
+        );
+      } catch (error) {
+        made = batch.map(() => ({ error }));
+      }
+      const written = batch.flatMap(({ entry }, index) => {
+        const one = made[index];
+        return typeof one === "object" && "written" in one
+          ? [{ entry, registrationId: one.written }]
+          : [];
+      });
+      // After the turn, the line going on meanwhile: the answers in one
+      // read for them all (failed, each reads its own), and the draw's
+      // alarm, now if these filled it.
+      const answered =
+        written.length > 0
+          ? Promise.all([
+              entryAnswers(this.env, written).catch(() => null),
+              this.armDraw(id),
+            ]).then(([answers]) => answers)
+          : Promise.resolve(null);
+      batch.forEach((item, index) => {
+        const one = made[index] ?? "again";
+        item.settle(
+          typeof one === "object" && "written" in one
+            ? { written: one.written, answered }
+            : one,
+        );
+      });
+      if (this.entries.length > 0) this.takeEntryTurn(id);
+    });
+  }
+
+  /** scheduleDraw where nothing waits on it: the 5-minute sweep makes up. */
+  private async armDraw(id: string) {
+    try {
+      await this.scheduleDraw(id);
+    } catch {
+      console.error("activity_draw_schedule_failed", { activityId: id });
+    }
   }
 
   /**
@@ -2047,9 +2206,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
        * its route need not mark it after (VIA_WRITTEN_HEADER).
        */
       via?: "mini";
+      /** A sign-up whose turn has set the draw's alarm already. */
+      drawArmed?: boolean;
     } = {},
   ) {
-    if ("registration" in result) await this.scheduleDraw(id);
+    if ("registration" in result && !written.drawArmed)
+      await this.scheduleDraw(id);
     // Protocol 5's judgments go out with the count (announceJudged): the
     // pool with it, the whole 红包 when someone was paid or it ended.
     if (result.result === "claimed" || result.result === "registered")
@@ -2103,6 +2265,55 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           ...(written.via ? { [VIA_WRITTEN_HEADER]: written.via } : {}),
         },
       },
+    );
+  }
+
+  /**
+   * Brings the 红包 up to date in its turn of the line (refreshNow). Those
+   * who ask while one waits for its turn share it: a draw's pages all ask
+   * at its close, and each its own turn held up whatever came after them.
+   */
+  private refreshInLine(id: string) {
+    this.refreshWaiting ??= this.serialize(() => {
+      this.refreshWaiting = null;
+      return this.refreshNow(id);
+    });
+    return this.refreshWaiting;
+  }
+
+  /** Its lifecycle, claims left pending, alarm and pages. */
+  private async refreshNow(id: string) {
+    const activity = await findActivity(this.env, id);
+    if (!activity) activityNotFound();
+    await refreshActivityLifecycle(this.env, id);
+    await resumePendingActivityClaims(this.env, id, this.inLine(), (userId) =>
+      this.tellMine([userId]),
+    );
+    await this.scheduleDraw(id);
+    // A timed draft whose alarm was given up on (sweepActivityLifecycle),
+    // or is still of a later time it had before; not one about to be
+    // tried again.
+    if (activity.openedAt === null && activity.scheduledOpenAt !== null) {
+      const alarm = await this.ctx.storage.getAlarm();
+      if (
+        alarm === null ||
+        (openingDue(activity) && alarm > Date.now() + 60_000)
+      )
+        await this.armSchedule(id);
+    }
+    // Asked by every poll of a draw: pushed only if it moved it.
+    if (
+      this.ctx.getWebSockets(LIVE_TAG).length > 0 &&
+      liveFingerprint(await findActivity(this.env, id)) !==
+        liveFingerprint(activity)
+    )
+      this.announce(id);
+    this.ctx.waitUntil(
+      flushPaymentOutbox(this.env).catch(() => {
+        console.error("activity_draw_outbox_wake_failed", {
+          activityId: id,
+        });
+      }),
     );
   }
 
@@ -2167,7 +2378,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           )
         : Math.max(
             Date.now() + 100,
-            Math.min(row.deadline ?? Date.now(), Date.now() + 86_400_000),
+            Math.min(
+              // Ended before it (its merchant, its 三方积分): closed now.
+              row.endedAt ?? row.deadline ?? Date.now(),
+              Date.now() + 86_400_000,
+            ),
           );
     await this.syncAlarm(due);
   }
@@ -2558,49 +2773,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           return mutationError(error);
         }
       }
+      if (operation === "refresh")
+        return this.refreshInLine(id)
+          .then(() => Response.json({ status: "ok" }))
+          .catch(mutationError);
       return this.serialize(async () => {
         try {
-          if (operation === "refresh") {
-            const activity = await findActivity(this.env, id);
-            if (!activity) activityNotFound();
-            await refreshActivityLifecycle(this.env, id);
-            await resumePendingActivityClaims(
-              this.env,
-              id,
-              this.inLine(),
-              (userId) => this.tellMine([userId]),
-            );
-            await this.scheduleDraw(id);
-            // A timed draft whose alarm was given up on (sweepActivityLifecycle),
-            // or is still of a later time it had before; not one about to be
-            // tried again.
-            if (
-              activity.openedAt === null &&
-              activity.scheduledOpenAt !== null
-            ) {
-              const alarm = await this.ctx.storage.getAlarm();
-              if (
-                alarm === null ||
-                (openingDue(activity) && alarm > Date.now() + 60_000)
-              )
-                await this.armSchedule(id);
-            }
-            // Asked by every poll of a draw: pushed only if it moved it.
-            if (
-              this.ctx.getWebSockets(LIVE_TAG).length > 0 &&
-              liveFingerprint(await findActivity(this.env, id)) !==
-                liveFingerprint(activity)
-            )
-              this.announce(id);
-            this.ctx.waitUntil(
-              flushPaymentOutbox(this.env).catch(() => {
-                console.error("activity_draw_outbox_wake_failed", {
-                  activityId: id,
-                });
-              }),
-            );
-            return Response.json({ status: "ok" });
-          }
           let body: unknown = claimBody;
           try {
             if (!claiming)

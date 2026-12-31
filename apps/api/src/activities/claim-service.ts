@@ -647,7 +647,7 @@ function randomIndex(length: number) {
   return (bytes[0] ?? 0) % length;
 }
 
-export async function paymentRecipient(
+async function paymentRecipient(
   env: ApiBindings,
   userId: string,
   mode: "simulation" | "real",
@@ -663,7 +663,7 @@ export async function paymentRecipient(
 }
 
 /** paymentRecipient on the account read already. */
-function recipientOf(
+export function recipientOf(
   user: { externalId: string; username: string } | null | undefined,
   mode: "simulation" | "real",
 ) {
@@ -1541,9 +1541,9 @@ export async function claimDecided(
  * already, over, a wrong 口令, sent before) finished, and only its share
  * is handed out in the line (completeClaimSubmission, as for one an
  * interruption left pending). What it reads is read once, in one batch
- * (readClaimContext). Null for what goes the whole way in the line: a
- * 代码判定 claim, a 红包 not open yet (a timed opening opens there) or a
- * timed draw.
+ * (readClaimContext). "draw" for an open 限时开奖, whose sign-ups go their own
+ * way (registration-service.ts). Null for what goes the whole way in the
+ * line: a 代码判定 claim or a 红包 not open yet (a timed opening opens there).
  */
 export async function admitActivityClaim(
   env: ApiBindings,
@@ -1562,15 +1562,13 @@ export async function admitActivityClaim(
     request,
   );
   const { activity } = context;
+  if (!activity || activity.openedAt === null) return null;
   if (
-    !activity ||
-    activity.openedAt === null ||
     activity.drawState !== null ||
     context.previous?.purpose === "register" ||
-    (activity.rewardType === "ldc" &&
-      JSON.parse(activity.config).money?.mode === "timed_draw")
+    JSON.parse(activity.config).money?.mode === "timed_draw"
   )
-    return null;
+    return "draw";
   // Only a lifecycle behind its clock (past its deadline and not marked
   // ended, or due to be archived) has anything to write: written first,
   // and then read again. One running, or marked already, has none.

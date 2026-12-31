@@ -64,6 +64,20 @@ export function drawSummary(
   };
 }
 
+/**
+ * Whether a page's read has this 红包's object bring it up to date first: a
+ * draw past its close and not drawn yet (its alarm lost, or late). Any other
+ * has nothing to be brought up to, and its readers would only take turns in
+ * the line its sign-ups wait in.
+ */
+export function drawBehind(row: ActivityRow, now = Date.now()) {
+  return (
+    row.drawState === "settling" ||
+    (row.drawState === "waiting" &&
+      (row.endedAt !== null || (row.deadline !== null && row.deadline <= now)))
+  );
+}
+
 export async function findRegistration(
   env: ApiBindings,
   activityId: string,

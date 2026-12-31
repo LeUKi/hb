@@ -3,6 +3,7 @@ import { validator } from "hono/validator";
 import { requireActor } from "../auth/personal-token";
 import type { ApiContext } from "../env";
 import { activityObject } from "../runtime/objects";
+import { drawBehind } from "./draw-storage";
 import { ActivityError, activityNotFound } from "./errors";
 import {
   getCurrentParticipation,
@@ -37,7 +38,7 @@ export const participationRoutes = new Hono<ApiContext>().get(
     // A draft too (05 §5): nobody has taken part in it yet.
     if (!activity) activityNotFound();
 
-    if (activity.drawState && c.req.valid("query").refresh) {
+    if (drawBehind(activity) && c.req.valid("query").refresh) {
       const response = await activityObject(c.env, id).fetch(
         `https://activity.internal/internal/activities/${encodeURIComponent(id)}/refresh`,
         { method: "POST" },
