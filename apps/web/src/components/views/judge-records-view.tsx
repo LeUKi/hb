@@ -412,6 +412,8 @@ function RecordRow({
   const inTimeline = onOpen !== undefined;
   const wake = row.kind === "wake" ? row : null;
   const news = isNews(row, inTimeline);
+  const byHost =
+    row.kind !== "wake" && row.kind !== "moved" ? row.host : undefined;
   const RunIcon =
     wake?.hook === "onBackendEvent"
       ? Server
@@ -431,8 +433,8 @@ function RecordRow({
           : wake && !inTimeline
             ? `${news ? "新消息" : runLabel(wake)} · `
             : ""}
-      {row.kind !== "wake" && row.kind !== "moved" && row.host && (
-        <span className="[overflow-wrap:anywhere]">由 {row.host} 提交 · </span>
+      {byHost && (
+        <span className="[overflow-wrap:anywhere]">由 {byHost} 提交 · </span>
       )}
       <span title={fullTime(at)}>{clockSeconds(at)}</span>
       {wake && at - due >= WAKE_LATE_MS && (
@@ -482,7 +484,15 @@ function RecordRow({
         <RecordBody row={row} inTimeline={inTimeline} />
       </div>
       {onOpen && (
-        <span className="col-span-full flex items-center text-xs text-ink-3 tabular-nums @wide/window:col-span-1 @wide/window:whitespace-nowrap @wide/window:col-start-2 @wide/window:row-start-1">
+        <span
+          className={cn(
+            "col-span-full flex items-center text-xs text-ink-3 tabular-nums",
+            // Beside the name, unless a site's address would leave the name
+            // no room.
+            !byHost &&
+              "@wide/window:col-span-1 @wide/window:col-start-2 @wide/window:row-start-1 @wide/window:whitespace-nowrap",
+          )}
+        >
           <span>
             {when}
             {row.kind !== "wake" &&
