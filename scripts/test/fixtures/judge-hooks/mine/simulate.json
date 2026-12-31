@@ -1,0 +1,29 @@
+{
+  "steps": [
+    { "hook": "onUserJoin", "who": "小明" },
+    { "hook": "onUserJoin", "who": "小红" },
+    { "who": "小刚", "input": "3" },
+    { "who": "小明", "input": "300" },
+    { "who": "小明", "input": "300" },
+    { "hook": "onUserJoin", "who": "小王", "at": "2026-10-24T12:30:00+08:00" },
+    { "hook": "onUserJoin", "who": "小李" },
+    { "hook": "onBackendUserEvent", "who": "小王", "input": "120" },
+    {
+      "hook": "onBackendEvent",
+      "event": { "type": "closed", "data": { "total": 1 } }
+    },
+    {
+      "hook": "onHongbaoEnd",
+      "fetch": [{ "url": "https://mine.example.com/end", "error": "timeout" }]
+    },
+    {
+      "hook": "onHongbaoEnd",
+      "fetch": [
+        {
+          "url": "https://mine.example.com/end",
+          "json": { "done": true, "people": { "10002": 100 } }
+        }
+      ]
+    }
+  ]
+}

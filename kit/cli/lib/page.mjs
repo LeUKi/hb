@@ -61,7 +61,6 @@ const RAISE = 1000;
 import {
   asked,
   NO_WAKE,
-  openNotices,
   openWith,
   outcome,
   paidNow,
@@ -69,13 +68,13 @@ import {
   printLedger,
   printWake,
   scenarioOf,
-  shownLines,
   standing,
   WAKES,
   WAKES_STOPPED,
   wakeStops,
 } from "./simulate.mjs";
 import { readSimulation } from "./simulation.mjs";
+import { openNotices, shownLines } from "./telling.mjs";
 import {
   amountsIn,
   failureText,

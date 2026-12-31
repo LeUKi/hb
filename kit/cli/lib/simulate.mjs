@@ -11,12 +11,14 @@
 // submission says what everyone then sees and its line in 动态
 // (docs/judge-page-design.md §2). A wake() waiting runs once a submission
 // comes at its time or later, and after the last one until the deadline,
-// its 微通知 among the lines (docs/judge-wake-design.md §8).
+// its 微通知 among the lines (docs/judge-wake-design.md §8). A judge.js
+// written with hooks is played by hook-game.mjs.
 import { resolve } from "node:path";
 import {
   checkSource,
   endScenario,
   judgeNext,
+  namesHooks,
   pageOf,
   paramValues,
   revealRows,
@@ -37,6 +39,7 @@ import {
   readProjectFile,
   readText,
 } from "./files.mjs";
+import { playSteps } from "./hook-game.mjs";
 import { openSandbox } from "./sandbox.mjs";
 import {
   INFO_PATH,
@@ -45,7 +48,16 @@ import {
   SENDER_ID,
   serveKeys,
 } from "./signer.mjs";
-import { readSimulation } from "./simulation.mjs";
+import { paramsIn, readHookSimulation, readSimulation } from "./simulation.mjs";
+import {
+  ENDED,
+  moveText,
+  openNotices,
+  printPublic,
+  settledText,
+  shownLines,
+  viewText,
+} from "./telling.mjs";
 import {
   amountsIn,
   failureText,
@@ -55,7 +67,6 @@ import {
   SLOW_NOTE,
   SLOW_WAKE_NOTE,
   say,
-  shortJson,
   shownYuan,
   unloadable,
   whenText,
@@ -98,41 +109,6 @@ const seedOf = (text) =>
   HEX64.test(text) ? text : sha256Text(`hb.lafi.sh/judge/v1/simulate\n${text}`);
 
 const REFUSED = { ended: "已结束", settled: "已结算" };
-
-/** An amount with its sign: "+0.50", "−0.20". */
-const signed = (amount) =>
-  `${amount < 0 ? "−" : "+"}${shownYuan(Math.abs(amount))}`;
-
-/**
- * One person's move in words: "+0.50 · 待结算 1.20", "结算 1.20", and
- * why it moved less than the code said.
- */
-function moveText(move, settled) {
-  const moved = move.after - move.before;
-  const parts = moved === 0 ? [] : [signed(moved)];
-  if (settled !== undefined)
-    parts.push(settled > 0 ? `结算 ${shownYuan(settled)}` : "结算，没有领到");
-  else if (moved !== 0 || move.after > 0)
-    parts.push(`待结算 ${shownYuan(move.after)}`);
-  else parts.push("金额没变");
-  const pulled =
-    moved === move.add
-      ? ""
-      : `（代码给 ${signed(move.add)}，${moved > move.add ? "扣到 0 为止" : "奖池不够，只加上这些"}）`;
-  return `${parts.join(" · ")}${pulled}`;
-}
-
-/** Who was settled with money, in words: "小明 1.20、小红 0.30". */
-const settledText = (settled) =>
-  settled
-    .filter((person) => person.amount > 0)
-    .map((person) => `${person.username} ${shownYuan(person.amount)}`)
-    .join("、");
-
-const ENDED = {
-  judge: "判定器结束了这个红包",
-  empty: "奖池占满了，红包结束",
-};
 
 /**
  * Under a submission's line: those its others moved, what only one
@@ -181,63 +157,8 @@ function printEnded(print, ledger) {
   );
 }
 
-/**
- * The 微通知 each person set aside for this 红包 (docs/judge-wake-design.md
- * §4): as many as it asked for when they were first judged, one used each
- * time it tells them. Here everyone has enough, so nobody is asked.
- */
-export function openNotices() {
-  const left = new Map();
-  /** Told before, and told it was the last (`last`), until told again. */
-  const told = new Set();
-  const out = new Set();
-  return {
-    /** Someone about to be judged: what they set aside now, 0 after the first time. */
-    join(id, asked) {
-      if (left.has(id)) return 0;
-      left.set(id, asked);
-      return asked;
-    },
-    /** How many they still have. */
-    left: (id) => left.get(id) ?? 0,
-    /** One used, when they have one. */
-    use(id) {
-      told.add(id);
-      out.delete(id);
-      const has = left.get(id) ?? 0;
-      if (has > 0) left.set(id, has - 1);
-      return has > 0;
-    },
-    /** All of theirs good for anything again: how many. */
-    free(id) {
-      out.add(id);
-      const freed = left.get(id) ?? 0;
-      left.set(id, 0);
-      return freed;
-    },
-    /** Whether a time to come tells them anything, `asked` of a newcomer. */
-    hears: (id, asked) => (asked > 0 || told.has(id)) && !out.has(id),
-    /** hb.reserve(): this many in all, never fewer than there are. */
-    reserve(id, count) {
-      left.set(id, Math.max(left.get(id) ?? 0, count));
-      return left.get(id);
-    },
-  };
-}
-
 /** What stands before a wake(), for saying what it changed. */
 export const standing = ({ notices, shown }) => ({ notices, shown });
-
-/** Each 结束后公开 param with more rows public than before (§7.1), in words. */
-export function shownLines({ shown, params }, before = null) {
-  return Object.entries(shown ?? {})
-    .filter(([key, { length }]) => length > (before?.[key]?.length ?? 0))
-    .map(([key, { length }]) =>
-      length === params[key].length
-        ? `公开参数 ${key} 的全部 ${length} 行`
-        : `公开参数 ${key} 的前 ${length} 行（共 ${params[key].length} 行）`,
-    );
-}
 
 /** How many a newcomer sets aside: none with no wake() to come, as online. */
 export const asked = (scenario) => (scenario.wake ? scenario.notices : 0);
@@ -304,21 +225,6 @@ export function printWake(print, ran, { at, scenario, notices, before }) {
   printEnded(print, ledger);
   printWaiting(print, scenario, before);
   return true;
-}
-
-/** What everyone sees now (协议第四版), in a line. */
-function viewText(view) {
-  if (view === null) return "清空了";
-  const parts = [];
-  if (view.summary !== undefined) parts.push(view.summary);
-  if (view.data !== undefined) parts.push(`data ${shortJson(view.data, 200)}`);
-  return parts.length > 0 ? parts.join("  ") : "空的";
-}
-
-/** A view and a line in 动态 it wrote, under the line they belong to. */
-export function printPublic(print, { view, announce }) {
-  if (view && !view.keep) say(print, `  公开：${viewText(view.value)}`, "    ");
-  if (announce !== undefined) say(print, `  动态：${announce}`, "    ");
 }
 
 /** What one submission came to, in words (npm run page says the same). */
@@ -444,25 +350,29 @@ export async function simulateCommand({
     return { exitCode: 1 };
   }
   const name = options.file ?? "simulate.json";
-  const read = readSimulation(
-    options.file
-      ? await readText(resolve(cwd, options.file), options.file)
-      : await readProjectFile(dir, name),
-    name,
-  );
-  if ("problem" in read) {
-    print(`✗ ${read.problem}`);
-    return { exitCode: 1 };
-  }
-  const { hongbao, submissions } = read.plan;
-  const seed =
-    options.seed === undefined ? read.plan.seed : seedOf(options.seed);
-  // 三方积分: every amount is so many 最小单位 (hongbao.points.step).
-  amountsIn(hongbao.points);
-  print(
-    `${hongbao.title}：总奖池 ${shownYuan(hongbao.total)}${hongbao.points ? ` ${hongbao.points.unit}（三方积分，最小单位 ${hongbao.points.step}）` : ""}`,
-  );
-  print(`种子 ${seed}`);
+  const text = options.file
+    ? await readText(resolve(cwd, options.file), options.file)
+    : await readProjectFile(dir, name);
+  /** What it is played with, once read, said in its first two lines. */
+  const planned = (read) => {
+    if ("problem" in read) {
+      print(`✗ ${read.problem}`);
+      return null;
+    }
+    const { hongbao } = read.plan;
+    const seed =
+      options.seed === undefined ? read.plan.seed : seedOf(options.seed);
+    // 三方积分: every amount is so many 最小单位 (hongbao.points.step).
+    amountsIn(hongbao.points);
+    print(
+      `${hongbao.title}：总奖池 ${shownYuan(hongbao.total)}${hongbao.points ? ` ${hongbao.points.unit}（三方积分，最小单位 ${hongbao.points.step}）` : ""}`,
+    );
+    print(`种子 ${seed}`);
+    return { ...read.plan, seed };
+  };
+  // One with hooks is read once it is known which it has.
+  let plan = namesHooks(code) ? null : planned(readSimulation(text, name));
+  if (!plan && !namesHooks(code)) return { exitCode: 1 };
 
   const keys = options.live ? await readLocalKeys(dir) : {};
   // Going out: X-Hb-Token signed with a key of this run, its public half
@@ -478,7 +388,7 @@ export async function simulateCommand({
     live: options.live,
     local: options.local,
     keys,
-    params: read.plan.params,
+    params: plan ? plan.params : paramsIn(text),
     token:
       signer && published
         ? { iss: `${published.origin}/judge`, sender: SENDER_ID, ...signer.key }
@@ -504,6 +414,17 @@ export async function simulateCommand({
     await close();
     return { exitCode: 1 };
   }
+  const hooked = sandbox.style === "hooks";
+  plan ??= planned(
+    hooked
+      ? readHookSimulation(text, declarations.hooks.names, name)
+      : readSimulation(text, name),
+  );
+  if (!plan) {
+    await close();
+    return { exitCode: 1 };
+  }
+  const { hongbao, submissions, seed } = plan;
   if (hongbao.points && declarations.meta?.points !== true) {
     print(
       "✗ hongbao.points（三方积分红包）只能用在 meta 里写了 points: true 的判定器上",
@@ -512,11 +433,68 @@ export async function simulateCommand({
     return { exitCode: 1 };
   }
   // 协议第三版: the params, as the site would take them from a sender.
-  const params = await paramsOf(read.plan.params, hongbao, sandbox);
+  const params = await paramsOf(plan.params, hongbao, sandbox);
   if ("problem" in params) {
     print(`✗ ${params.problem}`);
     await close();
     return { exitCode: 1 };
+  }
+  /** The addresses it asks, and who answers here. */
+  const printNetwork = () => {
+    if (published && sandbox.tokened.length > 0)
+      print(
+        `判定器发给 ${sandbox.tokened.join("、")} 的请求带 X-Hb-Token：iss 是 ${published.origin}/judge，公钥在 ${published.origin}/api/page-identity/keys，sender 是 ${SENDER_ID}；红包信息在 ${published.origin}${INFO_PATH}`,
+      );
+    if (sandbox.addresses)
+      print(
+        options.local
+          ? `联网：${sandbox.addresses.join("、")}（--local：带 X-Hb-Token 的请求改发到 ${options.local}，路径不变）`
+          : options.live
+            ? `联网：${sandbox.addresses.join("、")}（--live：从这台电脑真的发出去）`
+            : `联网：${sandbox.addresses.join("、")}（请求拿 simulate.json 里写的 fetch 当返回；加 --live 真的发出去）`,
+      );
+  };
+  if (hooked) {
+    /** Before it opens there is no scenario yet: all of the pool is left. */
+    let game = null;
+    info = () =>
+      localInfo({
+        code,
+        declarations: declarations.params,
+        values: params.values,
+        ended: false,
+        shown: game?.scenario.shown ?? {},
+        hongbao,
+        unclaimed: game ? unclaimedOf(game.scenario) : hongbao.total,
+        page: pageOf(declarations.meta, params.values, { local: true }),
+      });
+    for (const line of localAddressLines(declarations.params, params.values))
+      print(line);
+    printNetwork();
+    try {
+      const played = await playSteps({
+        plan,
+        seed,
+        values: params.values,
+        sandbox,
+        print,
+        opened: (one) => {
+          game = one;
+        },
+      });
+      return {
+        exitCode: played.stopped || game.failed > 0 ? 1 : 0,
+        played: {
+          hongbao,
+          hongbaoId: TEST_HONGBAO_ID,
+          seed,
+          raises: game.raises,
+          runs: game.runs,
+        },
+      };
+    } finally {
+      await close();
+    }
   }
   // 协议第四版: setup(params, hongbao) opens it, as on the site.
   const opened = await openWith(sandbox, params.values, hongbao, seed);
@@ -555,18 +533,7 @@ export async function simulateCommand({
       unclaimed: unclaimedOf(scenario),
       page: pageOf(declarations.meta, params.values, { local: true }),
     });
-  if (published && sandbox.tokened.length > 0)
-    print(
-      `判定器发给 ${sandbox.tokened.join("、")} 的请求带 X-Hb-Token：iss 是 ${published.origin}/judge，公钥在 ${published.origin}/api/page-identity/keys，sender 是 ${SENDER_ID}；红包信息在 ${published.origin}${INFO_PATH}`,
-    );
-  if (sandbox.addresses)
-    print(
-      options.local
-        ? `联网：${sandbox.addresses.join("、")}（--local：带 X-Hb-Token 的请求改发到 ${options.local}，路径不变）`
-        : options.live
-          ? `联网：${sandbox.addresses.join("、")}（--live：从这台电脑真的发出去）`
-          : `联网：${sandbox.addresses.join("、")}（请求拿 simulate.json 里写的 fetch 当返回；加 --live 真的发出去）`,
-    );
+  printNetwork();
   const judged = [];
   const wakes = [];
   /** How many judgments counted: a wake() ran after these (JudgeRecords). */
@@ -587,7 +554,7 @@ export async function simulateCommand({
       const before = standing(scenario);
       const ran = await wakeNext(
         scenario,
-        { fetch: read.plan.wakeFetch(n) },
+        { fetch: plan.wakeFetch(n) },
         sandbox.wake,
       );
       wakes.push({ ...ran, after });

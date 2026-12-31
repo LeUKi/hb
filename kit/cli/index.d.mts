@@ -1,5 +1,6 @@
 import type { ParamDeclaration, Submission } from "../judge";
 import type {
+  HookRun,
   LedgerMoves,
   LedgerReading,
   Refusal,
@@ -127,6 +128,14 @@ export function simulateCommand(options: CommandOptions): Promise<{
       Awaited<ReturnType<typeof wakeNext>>,
       { refused: unknown }
     > & { after: number })[];
+  };
+  /** A judge.js written with hooks: everything run, in turn. */
+  played?: {
+    hongbao: PlayedHongbao;
+    hongbaoId: string;
+    seed: string;
+    raises: { at: number; amount: number }[];
+    runs: HookRun[];
   };
 }>;
 

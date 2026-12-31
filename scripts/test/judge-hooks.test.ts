@@ -1,4 +1,11 @@
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -6,9 +13,11 @@ import {
   type CommandOptions,
   checkCommand,
   openSandbox,
+  replayCommand,
+  simulateCommand,
   testCommand,
 } from "../../kit/cli/index.mjs";
-import type { HookName } from "../../kit/judge";
+import type { HookName, HookRecords, RecordedFetch } from "../../kit/judge";
 import {
   HOOK_LIMITS,
   type HookReading,
@@ -30,6 +39,7 @@ import {
   resolveHookNetwork,
   runHook,
   runHookTest,
+  seedCommitment,
   startHookScenario,
   styleOf,
   TEST_SEED,
@@ -845,4 +855,369 @@ describe("the kit's commands on hooks", () => {
       await sandbox.close();
     }
   });
+});
+
+type Played = NonNullable<
+  Awaited<ReturnType<typeof simulateCommand>>["played"]
+>;
+
+/** simulate, with what it played. */
+async function simulate(dir: string) {
+  const lines: string[] = [];
+  const { exitCode, played } = await simulateCommand({
+    dir,
+    print: (line) => lines.push(line),
+  });
+  return { exitCode, lines, text: lines.join("\n"), played };
+}
+
+/**
+ * The full records the site would give for one played here (record-file.ts):
+ * the runs it took, `fetches` what each asked and got, by its place.
+ */
+function recordsOf(
+  { hongbao, hongbaoId, seed, raises, runs }: Played,
+  code: string,
+  hooks: HookName[],
+  fetches: Record<number, RecordedFetch[]> = {},
+): HookRecords {
+  let alone = 0;
+  return {
+    protocol: 6,
+    hooks,
+    params: runs[0]?.input.params ?? {},
+    hongbao: {
+      id: hongbaoId,
+      total: hongbao.total,
+      openedAt: hongbao.openedAt,
+      endsAt: hongbao.endsAt,
+      fingerprint: createHash("sha256").update(code).digest("hex"),
+      seedCommitment: seedCommitment(hongbaoId, seed),
+      seed,
+    },
+    raises,
+    runs: runs.flatMap(({ hook, at, input, answer, reading }, index) => {
+      if (!("answer" in answer) || !reading || "error" in reading) return [];
+      if (reading.refuse !== null || reading.retryAfter !== null) return [];
+      const told = input as unknown as Record<string, unknown> & {
+        player?: Record<string, unknown>;
+        timers?: { player: { id: number }; due: { key: string }[] }[];
+      };
+      const { pending: _pending, state: _state, ...user } = told.player ?? {};
+      if (!told.player && hook !== "onHongbaoOpen") alone += 1;
+      return [
+        {
+          hook,
+          at,
+          title: hongbao.title,
+          ...(told.player
+            ? {
+                user,
+                input: told.input,
+                ...(told.param === null ? {} : { param: told.param }),
+                source: told.source,
+              }
+            : { n: alone, dueAt: at }),
+          ...(told.timers
+            ? {
+                due: told.timers.map(({ player, due }) => ({
+                  id: player.id,
+                  keys: due.map(({ key }) => key),
+                })),
+              }
+            : {}),
+          ...Object.fromEntries(
+            ["raises", "event", "reason", "events", "canRetry"]
+              .filter((key) => key in told)
+              .map((key) => [key, told[key]]),
+          ),
+          answer: answer.answer,
+          ...(fetches[index] ? { fetches: fetches[index] } : {}),
+        } as HookRecords["runs"][number],
+      ];
+    }),
+    judgments: [],
+  };
+}
+
+const codeOf = (name: string) =>
+  readFileSync(join(fixtures, name, "judge.js"), "utf8");
+
+describe("npm run simulate, a judge.js written with hooks", () => {
+  it("plays its steps with the timers between them, and its end", async () => {
+    const { exitCode, lines, played } = await simulate(kit("mine"));
+    expect(lines.slice(3)).toEqual([
+      "第 1 步  小明 参加（2026-10-24 12:01）",
+      "  告诉 小明：进来了",
+      "  小明 的定时：hold 2026-10-24 12:11",
+      "  新来的人要预留 1 条微通知",
+      "第 2 步  小红 参加（2026-10-24 12:02）",
+      "  预留 1 条微通知",
+      "  告诉 小红：进来了",
+      "  小红 的定时：hold 2026-10-24 12:12",
+      '第 3 步  小刚 提交 "3"  还没参加',
+      '第 4 步  小明 提交 "300"（2026-10-24 12:04）  +3.00 · 结算 3.00',
+      "  告诉 小明：到账",
+      '第 5 步  小明 提交 "300"  已结算',
+      // Its timer went with 小明's settling: only 小红's comes due.
+      "玩家定时 小红 hold（2026-10-24 12:12）",
+      "  私信 小红（微通知还剩 0 条）：还没动",
+      "  动态：小红 睡着了",
+      "第 6 步  小王 参加（2026-10-24 12:30）",
+      "  预留 1 条微通知",
+      "  告诉 小王：进来了",
+      "  小王 的定时：hold 2026-10-24 12:40",
+      "第 7 步  小李 参加（2026-10-24 12:31）  不让参加：人满了",
+      '第 8 步  后端替 小王 提交 "120"（2026-10-24 12:32）  +1.20 · 结算 1.20',
+      "  告诉 小王：补发到账",
+      '第 9 步  后端推送 closed {"total":1}（2026-10-24 12:33）',
+      "红包结束（到了截止时间）（2026-10-25 12:00）  30 秒后再执行一次",
+      "  TypeError: 联网失败：超时",
+      "红包结束（到了截止时间）（2026-10-25 12:00:30）",
+      "  小红：+1.00 · 结算 1.00",
+      "  告诉 小红：收尾到账",
+      "发出 5.20 / 总奖池 100.00，3 人领到钱，剩下的 94.80 退回",
+    ]);
+    expect(exitCode).toBe(0);
+    expect(played?.runs.map(({ hook }) => hook)).toEqual([
+      "onUserJoin",
+      "onUserJoin",
+      "onUserSubmit",
+      "onUserTimer",
+      "onUserJoin",
+      "onUserJoin",
+      "onBackendUserEvent",
+      "onBackendEvent",
+      "onHongbaoEnd",
+      "onHongbaoEnd",
+    ]);
+  }, 30_000);
+
+  it("opens it, raises it, and says views, reminders and links", async () => {
+    const { exitCode, lines } = await simulate(kit("potato"));
+    expect(lines.slice(2, 11)).toEqual([
+      "开放（2026-10-24 12:00）",
+      "  公开：山芋还没给人",
+      "  红包定时：2026-10-24 12:10",
+      "  新来的人要预留 2 条微通知",
+      "第 1 步  小明 参加（2026-10-24 12:01）  +1.00 · 待结算 1.00",
+      "  预留 2 条微通知",
+      "  小明 分享时链接带上 ?p=p10001",
+      "  小明 能打开的提醒：最后一小时 2026-10-24 13:01",
+      "第 2 步  小红 参加（从 ?p=p10001 来）（2026-10-24 12:02）  +1.00 · 待结算 1.00",
+    ]);
+    const raised = lines.findIndex((line) => line.startsWith("第 4 步"));
+    expect(lines.slice(raised, raised + 8)).toEqual([
+      "第 4 步  加注 小李 10.00、小王 2.00（2026-10-24 12:11）",
+      "  小刚 的定时：boom 2026-10-24 12:16",
+      "  公开：小李 加注，多拿一会儿  data 1200",
+      '第 5 步  小刚 提交 "小红"（2026-10-24 12:12）  待结算 1.00',
+      "  小刚 没有在等的定时了",
+      "  动态：小刚 扔给了 小红",
+      "  私信 小红（微通知还剩 1 条）：山芋在你手上",
+      "  小红 的定时：boom 2026-10-24 12:15",
+    ]);
+    expect(lines).toContain("第 7 步  玩家定时 小刚 boom（2026-10-24 12:16）");
+    expect(lines).toContain("  小刚：−0.50 · 待结算 0.50");
+    expect(lines.slice(-3)).toEqual([
+      "红包定时（2026-10-24 12:50）",
+      "判定器结束了这个红包，还没结算的人一起结算：小明 0.50、小红 1.00、小刚 0.50",
+      "发出 2.00 / 总奖池 112.00，3 人领到钱，剩下的 110.00 退回",
+    ]);
+    expect(exitCode).toBe(0);
+  }, 30_000);
+
+  it("stops where the site would pause it, and settles whatever its end does", async () => {
+    const timer = await simulate(
+      kit(null, {
+        "judge.js": `
+          export const onUserSubmit = ({ player, now }) => ({
+            players: [{ id: player.id, add: 100, timers: { a: now + 60000 } }],
+          });
+          export const onUserTimer = () => { throw new Error("坏了"); };`,
+        "simulate.json": {
+          steps: [
+            { who: "小明", input: "1" },
+            { who: "小红", input: "1", at: "2026-10-24T13:00:00+08:00" },
+          ],
+        },
+      }),
+    );
+    expect(timer.lines.slice(-2)).toEqual([
+      "玩家定时 小明 a（2026-10-24 12:02）  出错：代码抛错：Error: 坏了",
+      "线上红包会在这里暂停领取，后面的没跑",
+    ]);
+    expect(timer.exitCode).toBe(1);
+
+    const end = await simulate(
+      kit(null, {
+        "judge.js": `
+          export const onUserSubmit = ({ player }) => ({
+            players: [{ id: player.id, add: 100 }],
+          });
+          export const onHongbaoEnd = () => ({ players: [{ id: 1, add: 5 }] });`,
+        "simulate.json": { steps: [{ who: "小明", input: "1" }] },
+      }),
+    );
+    expect(end.text).toContain("返回不对");
+    expect(end.lines.slice(-4)).toEqual([
+      "线上会马上按已经记下的待结算结算，不再执行 onHongbaoEnd",
+      "还没结算的人一起结算：小明 1.00",
+      "出错 1 次：线上连续出错 5 次会暂停领取",
+      "发出 1.00 / 总奖池 100.00，1 人领到钱，剩下的 99.00 退回",
+    ]);
+    expect(end.exitCode).toBe(1);
+  }, 30_000);
+
+  it("ends early only for a sender nobody has won from", async () => {
+    const early = (input: string) =>
+      simulate(
+        kit(null, {
+          "judge.js": `
+            export const onUserSubmit = ({ player, input }) => ({
+              players: [{ id: player.id, add: Number(input) }],
+            });
+            export const onHongbaoEnd = ({ reason, players }) => ({
+              players: players.map(({ id }) => ({ id, add: 1, message: reason })),
+            });`,
+          "simulate.json": {
+            steps: [
+              { who: "小明", input },
+              { hook: "onHongbaoEnd", reason: "sender" },
+            ],
+          },
+        }),
+      );
+    expect((await early("0")).lines).toContain(
+      "红包结束（红包作者提前结束）（2026-10-24 12:02）",
+    );
+    const won = await early("100");
+    expect(won.lines).toContain(
+      "已经有人领取，或者有人有待结算，红包作者不能提前结束，接着等到截止时间",
+    );
+    expect(won.lines).toContain("红包结束（到了截止时间）（2026-10-25 12:00）");
+  }, 30_000);
+
+  it("says what is wrong with simulate.json", async () => {
+    const problemOf = async (simulation: unknown) =>
+      (await simulate(kit("potato", { "simulate.json": simulation }))).lines[0];
+    expect(
+      await problemOf({ submissions: [{ who: "小明", input: "1" }] }),
+    ).toContain("这里不写 submissions 和 wakes，都写成 steps");
+    expect(await problemOf({ steps: [] })).toBe(
+      "✗ steps 要是一个数组，至少一步",
+    );
+    expect(
+      await problemOf({
+        steps: [
+          { hook: "onUserJoin", who: "小明" },
+          {
+            hook: "onUserJoin",
+            who: "小红",
+            at: "2026-10-24T12:00:30+08:00",
+          },
+        ],
+      }),
+    ).toBe("✗ 第 2 步（onUserJoin，小红）：时间早于上一步，要按先后写");
+    expect(await problemOf({ steps: [{ hook: "onBackendEvent" }] })).toContain(
+      "第 1 步（onBackendEvent）",
+    );
+  }, 30_000);
+});
+
+describe("npm run replay, a judge.js written with hooks", () => {
+  const POTATO: HookName[] = [
+    "onHongbaoOpen",
+    "onUserJoin",
+    "onUserSubmit",
+    "onUserTimer",
+    "onHongbaoTimer",
+    "onHongbaoRaise",
+    "onHongbaoEnd",
+  ];
+
+  it("runs every one again, and says what differs", async () => {
+    const dir = kit("potato");
+    const { played } = await simulate(dir);
+    if (!played) throw new Error("Nothing played");
+    const records = recordsOf(played, codeOf("potato"), POTATO);
+    const replay = async (changed: unknown) => {
+      writeFileSync(join(dir, "records.json"), JSON.stringify(changed));
+      const lines: string[] = [];
+      const { exitCode } = await replayCommand({
+        dir,
+        args: ["records.json"],
+        print: (line) => lines.push(line),
+      });
+      return { exitCode, lines };
+    };
+    const same = await replay(records);
+    expect(same.lines.slice(-13)).toEqual([
+      "第 1 次（onHongbaoOpen） 一致",
+      "第 2 次（onUserJoin，小明） 一致",
+      "第 3 次（onUserJoin，小红） 一致",
+      "第 4 次（onUserJoin，小刚） 一致",
+      "第 5 次（onHongbaoTimer） 一致",
+      "第 6 次（onHongbaoRaise） 一致",
+      "第 7 次（onUserSubmit，小刚） 一致",
+      "第 8 次（onUserSubmit，小红） 一致",
+      "第 9 次（onUserTimer） 一致",
+      "第 10 次（onHongbaoTimer） 一致",
+      "第 11 次（onUserTimer） 一致",
+      "第 12 次（onHongbaoTimer） 一致",
+      "12 次执行全部一致",
+    ]);
+    expect(same.exitCode).toBe(0);
+    // What the site gave one, changed: that one differs, the rest do not.
+    const changed = structuredClone(records);
+    const out = changed.runs[10]?.answer.players?.[0];
+    if (!out) throw new Error("No timer run");
+    out.add = -40;
+    out.message = "没炸";
+    const differs = await replay(changed);
+    expect(differs.lines.at(-1)).toBe("12 次执行里 1 次不一致");
+    expect(differs.lines.find((line) => line.startsWith("第 11 次"))).toMatch(
+      /不一致：.*add 记录是 -40，重放是 -50/,
+    );
+    expect(differs.exitCode).toBe(1);
+  }, 30_000);
+
+  it("gives the end the answers the site got, its retries left out", async () => {
+    const dir = kit("mine");
+    const { played } = await simulate(dir);
+    if (!played) throw new Error("Nothing played");
+    const last = played.runs.length - 1;
+    const records = recordsOf(
+      played,
+      codeOf("mine"),
+      [
+        "onUserJoin",
+        "onUserSubmit",
+        "onBackendUserEvent",
+        "onUserTimer",
+        "onBackendEvent",
+        "onHongbaoEnd",
+      ],
+      {
+        [last]: [
+          {
+            method: "GET",
+            url: "https://mine.example.com/end",
+            status: 200,
+            contentType: "application/json",
+            response: JSON.stringify({ done: true, people: { 10002: 100 } }),
+            ms: 5,
+          },
+        ],
+      },
+    );
+    writeFileSync(join(dir, "records.json"), JSON.stringify(records));
+    const { exitCode, text } = await run(
+      (options) => replayCommand({ ...options, args: ["records.json"] }),
+      dir,
+    );
+    expect(text).toContain("第 8 次（onHongbaoEnd） 一致");
+    expect(text).toContain("8 次执行全部一致");
+    expect(exitCode).toBe(0);
+  }, 30_000);
 });

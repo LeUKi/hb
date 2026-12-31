@@ -6,11 +6,15 @@
 // step, someone already settled or a submission after the 红包 ended is no
 // mistake here: npm run simulate says 已结算 or 已结束, as the site would
 // turn them away. The 红包 and the times follow tests.json's rules and
-// defaults (runtime/testing.mjs): a pool, no shares (protocol 5).
+// defaults (runtime/testing.mjs): a pool, no shares (protocol 5). Of a
+// judge.js written with hooks it has `steps` in place of both, each written
+// like a test's there.
 import {
   bothNames,
   defaultCount,
   fetchProblem,
+  hookStepName,
+  hookStepProblem,
   LIMITS,
   LINK,
   pointsProblem,
@@ -124,12 +128,8 @@ const named = (item) =>
     ? `（${item.who}）`
     : "";
 
-/**
- * simulate.json, read: `{ plan }` with the 红包 (defaults filled in), the
- * seed and each submission with who, the user they are and when; or
- * `{ problem }`. `file` names the file in what is said.
- */
-export function readSimulation(text, file = "simulate.json") {
+/** The file as JSON with only `keys` in it: `{ data }` or `{ problem }`. */
+function readFile(text, file, keys, first) {
   let data;
   try {
     data = JSON.parse(text);
@@ -138,27 +138,75 @@ export function readSimulation(text, file = "simulate.json") {
   }
   if (!isObject(data))
     return {
-      problem: `${file} 要是一个对象，提交写在它的 submissions 里：{ "submissions": [ … ] }`,
+      problem: `${file} 要是一个对象，提交写在它的 ${first} 里：{ "${first}": [ … ] }`,
     };
-  const fail = (problem) => ({ problem });
-  const extra = extraKey(
-    data,
-    ["$schema", "now", "hongbao", "seed", "params", "submissions", "wakes"],
-    `${file} 里`,
-  );
-  if (extra) return fail(extra);
-  if (data.$schema !== undefined && typeof data.$schema !== "string")
-    return fail("$schema 要是字符串");
-  if (data.params !== undefined && !isObject(data.params))
-    return fail("params 要是一个对象（参数的 key 对应填的值）");
-  const shape =
+  const problem =
+    extraKey(
+      data,
+      ["$schema", "now", "hongbao", "seed", "params", ...keys],
+      `${file} 里`,
+    ) ??
+    (data.$schema !== undefined && typeof data.$schema !== "string"
+      ? "$schema 要是字符串"
+      : null) ??
+    (data.params !== undefined && !isObject(data.params)
+      ? "params 要是一个对象（参数的 key 对应填的值）"
+      : null) ??
     timeProblem(data.now, "now") ??
     hongbaoProblem(data.hongbao) ??
     (data.seed !== undefined &&
     (typeof data.seed !== "string" || !HEX64.test(data.seed))
       ? "seed 要是 64 位小写十六进制"
       : null);
-  if (shape) return fail(shape);
+  return problem ? { problem } : { data };
+}
+
+/** The params written in it, before it is read for what judge.js exports. */
+export function paramsIn(text) {
+  try {
+    const { params } = JSON.parse(text);
+    return isObject(params) ? params : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The 红包 of the file, its defaults filled in; `opens`, when by default. */
+function hongbaoOf(data, now, opens) {
+  return {
+    ...TEST_DEFAULTS.hongbao,
+    ...data.hongbao,
+    openedAt: toMs(data.hongbao?.openedAt) ?? opens,
+    endsAt: toMs(data.hongbao?.endsAt) ?? now + DAY,
+  };
+}
+const ENDS_LATER = "hongbao.endsAt 要晚于 hongbao.openedAt";
+const BETWEEN =
+  "时间要在开放和截止之间（不早于 hongbao.openedAt，早于 hongbao.endsAt）";
+
+/** Who each name is, numbered as they first appear. */
+function peopleOf() {
+  const people = new Map();
+  return (who, level) => {
+    if (!people.has(who)) people.set(who, FIRST_PERSON + people.size);
+    return {
+      id: people.get(who),
+      username: who,
+      level: level === undefined ? TEST_DEFAULTS.user.level : level,
+    };
+  };
+}
+
+/**
+ * simulate.json, read: `{ plan }` with the 红包 (defaults filled in), the
+ * seed and each submission with who, the user they are and when; or
+ * `{ problem }`. `file` names the file in what is said.
+ */
+export function readSimulation(text, file = "simulate.json") {
+  const read = readFile(text, file, ["submissions", "wakes"], "submissions");
+  if ("problem" in read) return read;
+  const { data } = read;
+  const fail = (problem) => ({ problem });
   if (!Array.isArray(data.submissions) || data.submissions.length === 0)
     return fail("submissions 要是一个数组，至少一次提交");
   // `link`, the old name of a submission's `param`, is read as it.
@@ -179,18 +227,12 @@ export function readSimulation(text, file = "simulate.json") {
   }
 
   const now = toMs(data.now) ?? TEST_DEFAULTS.now;
-  const hongbao = {
-    ...TEST_DEFAULTS.hongbao,
-    ...data.hongbao,
-    openedAt: toMs(data.hongbao?.openedAt) ?? now - HOUR,
-    endsAt: toMs(data.hongbao?.endsAt) ?? now + DAY,
-  };
+  const hongbao = hongbaoOf(data, now, now - HOUR);
   // check() and setup() are told n and 0.01 (protocol 5).
   hongbao.count = defaultCount(hongbao.total);
   hongbao.minEach = 1;
-  if (hongbao.endsAt <= hongbao.openedAt)
-    return fail("hongbao.endsAt 要晚于 hongbao.openedAt");
-  const people = new Map();
+  if (hongbao.endsAt <= hongbao.openedAt) return fail(ENDS_LATER);
+  const personOf = peopleOf();
   const submissions = [];
   for (const [index, item] of written.entries()) {
     const at =
@@ -199,17 +241,10 @@ export function readSimulation(text, file = "simulate.json") {
     if (index > 0 && at < submissions[index - 1].at)
       return fail(`${where}：时间早于上一次，要按先后写`);
     if (at < hongbao.openedAt || at >= hongbao.endsAt)
-      return fail(
-        `${where}：时间要在开放和截止之间（不早于 hongbao.openedAt，早于 hongbao.endsAt）`,
-      );
-    if (!people.has(item.who)) people.set(item.who, FIRST_PERSON + people.size);
+      return fail(`${where}：${BETWEEN}`);
     submissions.push({
       who: item.who,
-      user: {
-        id: people.get(item.who),
-        username: item.who,
-        level: item.level === undefined ? TEST_DEFAULTS.user.level : item.level,
-      },
+      user: personOf(item.who, item.level),
       input: item.input.trim(),
       at,
       ...(item.param !== undefined ? { param: item.param } : {}),
@@ -226,6 +261,85 @@ export function readSimulation(text, file = "simulate.json") {
       submissions,
       /** The nth 定时更新's answers, from 1. */
       wakeFetch: (n) => data.wakes?.[n - 1]?.fetch ?? [],
+    },
+  };
+}
+
+/**
+ * The same of a judge.js written with hooks, `names` those it exports: its
+ * `steps`, each with its hook, who does it (`user`) and `at`. A timer comes
+ * due by itself between them; written as a step, it has its answers there.
+ */
+export function readHookSimulation(text, names, file = "simulate.json") {
+  const read = readFile(text, file, ["steps", "submissions", "wakes"], "steps");
+  if ("problem" in read) return read;
+  const { data } = read;
+  const fail = (problem) => ({ problem });
+  if (data.submissions !== undefined || data.wakes !== undefined)
+    return fail(
+      '用事件处理函数写的判定器，这里不写 submissions 和 wakes，都写成 steps：{ "steps": [{ "hook": "onUserJoin", "who": "小明" }, { "who": "小明", "input": "50" }] }',
+    );
+  if (!Array.isArray(data.steps) || data.steps.length === 0)
+    return fail("steps 要是一个数组，至少一步");
+  const now = toMs(data.now) ?? TEST_DEFAULTS.now;
+  // From the opening on: what a timer waits for starts there.
+  const hongbao = hongbaoOf(data, now, now);
+  if (hongbao.endsAt <= hongbao.openedAt) return fail(ENDS_LATER);
+  const personOf = peopleOf();
+  const steps = [];
+  let last = hongbao.openedAt;
+  let ending = false;
+  for (const [index, item] of data.steps.entries()) {
+    const name = isObject(item)
+      ? hookStepName(index, item)
+      : `第 ${index + 1} 步`;
+    const problem = hookStepProblem(item, names);
+    if (problem) return fail(`${name}：${problem}`);
+    const { hook = "onUserSubmit", who, level, ...rest } = item;
+    const ends = hook === "onHongbaoEnd";
+    const timer = hook === "onUserTimer" || hook === "onHongbaoTimer";
+    if (ending && !ends) return fail(`${name}：红包已经结束了`);
+    const written = toMs(item.at);
+    if (written !== undefined && written < last)
+      return fail(`${name}：时间早于上一步，要按先后写`);
+    if (ends && !ending && item.reason !== "sender" && written < hongbao.endsAt)
+      return fail(
+        `${name}：早于截止时间，红包作者提前结束的写 reason: "sender"`,
+      );
+    // When a timer comes, and the end by its deadline, is not the file's to say.
+    const at =
+      written ??
+      (timer || (ends && item.reason !== "sender") || ending
+        ? undefined
+        : last + MINUTE);
+    if (at !== undefined) {
+      if (!ends && (at < hongbao.openedAt || at >= hongbao.endsAt))
+        return fail(`${name}：${BETWEEN}`);
+      last = at;
+    }
+    ending ||= ends;
+    steps.push({
+      ...rest,
+      hook,
+      at,
+      ...(who === undefined ? {} : { who, user: personOf(who, level) }),
+      ...(item.raises
+        ? {
+            raises: item.raises.map((one) => {
+              const { id, username } = personOf(one.who);
+              return { id, username, amount: one.amount };
+            }),
+          }
+        : {}),
+    });
+  }
+  return {
+    plan: {
+      now,
+      hongbao,
+      seed: data.seed ?? TEST_SEED,
+      params: data.params ?? {},
+      steps,
     },
   };
 }

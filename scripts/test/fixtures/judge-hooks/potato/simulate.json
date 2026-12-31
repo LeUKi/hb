@@ -1,0 +1,18 @@
+{
+  "steps": [
+    { "hook": "onUserJoin", "who": "小明" },
+    { "hook": "onUserJoin", "who": "小红", "param": "p10001" },
+    { "hook": "onUserJoin", "who": "小刚" },
+    {
+      "hook": "onHongbaoRaise",
+      "at": "2026-10-24T12:11:00+08:00",
+      "raises": [
+        { "who": "小李", "amount": 1000 },
+        { "who": "小王", "amount": 200 }
+      ]
+    },
+    { "who": "小刚", "input": "小红" },
+    { "who": "小红", "input": "小刚" },
+    { "hook": "onUserTimer" }
+  ]
+}
