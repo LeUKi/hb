@@ -287,6 +287,8 @@ export function moveHookMoney(
   moves: { id: number; before: number; after: number; short?: number }[];
   unclaimed: number;
 };
+/** What a run of `hook` made at `now` goes by: the 时间表's, its whole minute. */
+export function hookNow(hook: HookName, now: number): number;
 /** When a timer asked for at `asked` comes due; null when not before the end. */
 export function timerTime(
   asked: number | null | undefined,

@@ -7,6 +7,7 @@
 import {
   HOOK_LIMITS,
   HOOKS,
+  hookNow,
   hookPeopleProblem,
   hookTimersProblem,
   keptReminders,
@@ -196,7 +197,7 @@ export function submitInput(
  * (timers, raises, event, events and reason). None there yet at the opening.
  */
 export function aloneInput(scenario, hook, { now, title, ...more }) {
-  const base = everyRun(scenario, now, title);
+  const base = everyRun(scenario, hookNow(hook, now), title);
   if (HOOKS[hook] === "open") return base;
   return { ...base, players: waitingPeople(scenario).map(hookPlayer), ...more };
 }
@@ -246,7 +247,10 @@ export function hookAnswerProblem(scenario, hook, reading, { now, self }) {
   if (people) return people;
   const unset = hookTimersProblem(hook, reading, scenario.hooks);
   if (unset) return unset;
-  const when = { now, endsAt: scenario.hongbao.endsAt };
+  const when = {
+    now: hookNow(hook, now),
+    endsAt: scenario.hongbao.endsAt,
+  };
   for (const write of reading.self
     ? [reading.self, ...reading.others]
     : reading.others) {
@@ -357,7 +361,7 @@ export function nextTimer(scenario, now = 0) {
  */
 export function advanceHook(scenario, hook, reading, { at, player, input }) {
   const family = HOOKS[hook];
-  const when = { now: at, endsAt: scenario.hongbao.endsAt };
+  const when = { now: hookNow(hook, at), endsAt: scenario.hongbao.endsAt };
   if (player) {
     const { attempts, pending: _pending, state: _state, ...user } = player;
     const known = scenario.people.get(player.id);

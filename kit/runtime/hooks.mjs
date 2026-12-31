@@ -536,6 +536,18 @@ export function moveHookMoney(
 }
 
 const MINUTE = 60_000;
+/** Run at a whole minute, by the 时间表. */
+const ON_THE_MINUTE = ["onUserTimer", "onHongbaoTimer", "onHongbaoRaise"];
+
+/**
+ * The time a run of `hook` made at `now` goes by: one the 时间表 runs, the
+ * whole minute it runs in, not the moment after at which it got going. Its
+ * "now + 2 minutes" is then two minutes on; a tenth of a second late made it
+ * three.
+ */
+export const hookNow = (hook, now) =>
+  ON_THE_MINUTE.includes(hook) ? now - (now % MINUTE) : now;
+
 /**
  * When a timer or reminder asked for at `asked` comes due: at least a
  * minute from `now`, up to the next whole minute, so those of one minute

@@ -658,7 +658,7 @@ export async function wake({ state, now, hongbao, players }) {
 | `onBackendUserEvent` | 你的后端替参加过的人提交一条 | 同 `onUserSubmit` | 本人和另外 10 人 | 100 字 |
 | `onBackendEvent` | 你的后端推送一件关于整个红包的事 | `players`、`event` | 500 人 | 200 字 |
 
-每个函数都收到 `now`、`params`、`hongbao`、`state`、`claims`，意思和旧写法一样。`hongbao` 是 `{ title, total, raised, unclaimed, openedAt, endsAt, unit, step, points }`，没有为兼容留下的 `count`、`minEach`、`remaining`。
+每个函数都收到 `now`、`params`、`hongbao`、`state`、`claims`，意思和旧写法一样。`now` 在 `onUserTimer`、`onHongbaoTimer`、`onHongbaoRaise` 里是执行的那个整分钟，不带零头，所以接着定 `now + 2 * 60_000` 正好是 2 分钟以后；刚处理完几秒前的提交就轮到定时的话，这个 `now` 会比那次提交的早几秒。`hongbao` 是 `{ title, total, raised, unclaimed, openedAt, endsAt, unit, step, points }`，没有为兼容留下的 `count`、`minEach`、`remaining`。
 
 - `player` 是这次提交的人：`{ id, username, name, avatar, level, attempts, pending, state }`。`players` 是参加过、还没结算的所有人，每一项也是这个样子，按参加的先后。
 - `source` 是从哪里来的：`"viewer"` 玩家的浏览器，`"token"` 个人令牌，`"backend"` 你的后端。手动输入和网页代为提交分不开，都是 `"viewer"`。

@@ -748,7 +748,8 @@ describe("定时", () => {
     });
     expect(Number(run?.bytes)).toBeGreaterThanOrEqual(1024 + 200);
     // The next, and everyone told what they may see.
-    const next = minute(ranAt + 5 * MINUTE);
+    // Five minutes from its minute, however late it got going.
+    const next = minute(ranAt - MINUTE + 1) + 5 * MINUTE;
     expect(await timers(id)).toMatchObject([{ kind: "hongbao", dueAt: next }]);
     expect(await alarmAt(id)).toBeLessThanOrEqual(next);
     const shown = await getPublicActivity(bindings, id);
@@ -829,7 +830,8 @@ describe("定时", () => {
       { userId: three.id, pending: 0 },
     ]);
     const left = await timers(id);
-    const again = minute(at + 1 + MINUTE);
+    // A minute on from the one it ran in, a moment late as it was.
+    const again = at + MINUTE;
     expect(left).toHaveLength(4);
     expect(left).toEqual(
       expect.arrayContaining([
@@ -1289,8 +1291,11 @@ describe("加注", () => {
       timer: null,
       more: "export function onHongbaoRaise() { return { state: 'ran' }; }",
     });
+    // A 加注 takes the database's own time: not in a minute about to be over.
+    const left = minute(Date.now()) - Date.now();
+    if (left < 5000) await new Promise((done) => setTimeout(done, left + 10));
     await env.DB.prepare("UPDATE activities SET deadline = ? WHERE id = ?")
-      .bind(minute(Date.now() + 5000), id)
+      .bind(minute(Date.now()), id)
       .run();
     await raise(id, author, "1.00");
     expect(await timers(id)).toEqual([]);

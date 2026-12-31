@@ -603,6 +603,49 @@ describe("a 红包 with hooks, run after run", () => {
     expect(scenario).toMatchObject({ timer: null, runs: 3 });
   });
 
+  it("goes by the whole minute in what the 时间表 runs, however late", async () => {
+    const seen: number[] = [];
+    const again = ({ now }: { now: number }) => {
+      seen.push(now);
+      return { timer: now + 2 * MINUTE, players: [] };
+    };
+    const { scenario, alone } = game(
+      {
+        onUserSubmit: () => ({}),
+        onHongbaoTimer: again,
+        onUserTimer: ({ now }: { now: number }) => ({
+          players: [{ id: 1, timers: { nap: now + MINUTE } }],
+        }),
+        onBackendEvent: again,
+      },
+      {
+        timer: NOON + 5 * MINUTE,
+        players: [
+          {
+            user: { id: 1, username: "u1" },
+            timers: [{ key: "nap", at: NOON + 4 * MINUTE }],
+          },
+        ],
+      },
+    );
+    // A minute on is the next one, not the one after it.
+    const nap = await alone("onUserTimer", { at: NOON + 4 * MINUTE + 130 });
+    expect(nap).toMatchObject({ at: NOON + 4 * MINUTE + 130 });
+    expect(scenario.people.get(1)?.timers).toEqual([
+      { key: "nap", at: NOON + 5 * MINUTE },
+    ]);
+    await alone("onUserTimer", { at: NOON + 5 * MINUTE + 59_000 });
+    await alone("onHongbaoTimer", { at: NOON + 5 * MINUTE + 59_999 });
+    expect(scenario.timer).toBe(NOON + 7 * MINUTE);
+    // Pushed at any moment, a run has that moment's time.
+    await alone("onBackendEvent", {
+      at: NOON + 6 * MINUTE + 130,
+      event: { id: "e1", type: "x", at: NOON, data: null },
+    });
+    expect(scenario.timer).toBe(NOON + 9 * MINUTE);
+    expect(seen).toEqual([NOON + 5 * MINUTE, NOON + 6 * MINUTE + 130]);
+  });
+
   it("takes nothing of an answer that names a stranger", async () => {
     const { scenario, submit } = game({
       onUserSubmit: () => ({ state: 1, players: [{ id: 7, add: 1 }] }),

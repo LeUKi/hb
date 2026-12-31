@@ -746,7 +746,10 @@ export type HookOpening = Pick<
 
 /** 每个事件处理函数都收到的。 */
 export interface HookInput {
-  /** 执行的时间（服务器时钟）；Date.now()、new Date() 都是它 */
+  /**
+   * 执行的时间（服务器时钟）；Date.now()、new Date() 都是它。onUserTimer、onHongbaoTimer、
+   * onHongbaoRaise 里是执行的那个整分钟，不带零头：now + 2 * 60_000 正好是 2 分钟以后。
+   */
   now: number;
   /** 发红包的人在参数表单里填的 */
   params: Params;
