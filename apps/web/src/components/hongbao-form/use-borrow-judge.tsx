@@ -91,10 +91,10 @@ export function useBorrowJudge() {
     try {
       const page = await fetchJudgePage(judgeId);
       if (page.own) return { own: page };
-      // 在更新 (judge-square §17): none picks it anew meanwhile.
+      // 在更新 (judge-square §17): no version of it to pick meanwhile.
       if (page.updating !== undefined) {
         setError(
-          "作者正在更新这个判定器，要等作者用新版本开放一个红包后才能用。",
+          "原来的版本是按旧规则写的，不能再用来发新红包，要等作者用新版本开放一个红包后才能用。",
         );
         return { failed: true };
       }

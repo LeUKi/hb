@@ -12,6 +12,7 @@ import {
   type JudgePageVersion,
   type JudgeSource,
   type JudgeStats,
+  type OwnJudgeUse,
   type SquareJudge,
   type SquareJudgeList,
 } from "@hb/contracts";
@@ -23,11 +24,13 @@ import { decryptString } from "../security/crypto";
 import { ownJudge, versionData } from "./judges";
 import { readJudgeSettings } from "./settings";
 import {
+  authorVersionSql,
   COUNTED,
   featuredVersionSql,
   featureVersionSql,
   openedVersionSql,
   openToOthersSql,
+  passedSql,
 } from "./version-sql";
 
 /** Cards a page of 大家做的. */
@@ -47,16 +50,20 @@ const PUBLIC_N = (judge: string) => {
 };
 
 /**
- * 在更新 (§17): the newest version its author deployed — passed on the
- * protocol 红包 open on, not withdrawn — when it is newer than the one
- * others use; they wait until it opens a 红包. Not for 站长精选: others
- * keep the version it has until then (§23).
+ * 在更新 (§17): others have no version they may use — the one that opened
+ * 红包 is a 旧判定器's — and its author's newest, passed on the protocol 红包
+ * open on and not withdrawn, waits for its first 红包. While others have a
+ * version they may use they keep it, and none waits. 站长精选 (§23) only
+ * where the version it follows is a 旧判定器's; pinned, nothing moves it.
  */
 const UPDATING_N = (judge: string) => `(SELECT CASE
-  WHEN EXISTS(SELECT 1 FROM judge_features uf WHERE uf.judge_id = ${judge}) THEN NULL
+  WHEN EXISTS(SELECT 1 FROM judge_features uf WHERE uf.judge_id = ${judge} AND (uf.pinned = 1
+    OR NOT EXISTS(SELECT 1 FROM judge_versions ov WHERE ov.judge_id = ${judge} AND ov.n = ${featureVersionSql("uf")}
+      AND ov.protocol < ${JUDGE_OLDEST_PROTOCOL}))) THEN NULL
+  WHEN EXISTS(SELECT 1 FROM judge_versions kv WHERE kv.judge_id = ${judge} AND ${openedVersionSql("kv")}) THEN NULL
   ELSE (SELECT MAX(uv.n) FROM judge_versions uv WHERE uv.judge_id = ${judge} AND uv.passed = 1
     AND uv.protocol >= ${JUDGE_OLDEST_PROTOCOL} AND uv.withdrawn_at IS NULL AND ${openToOthersSql("uv")}
-    AND uv.n > ${PUBLIC_N(judge)}) END)`;
+    AND uv.n > COALESCE(${featuredVersionSql(judge)}, ${PUBLIC_N(judge)})) END)`;
 
 /**
  * Every 判定器's numbers worked out again (the maintenance task): adding
@@ -88,7 +95,7 @@ export async function publicVersionOf(env: ApiBindings, judgeId: string) {
   return row?.n ?? null;
 }
 
-/** 在更新 (§17), read live: the newer version others wait for, or null. */
+/** 在更新 (§17), read live: the version others wait for, or null. */
 export async function updatingOf(env: ApiBindings, judgeId: string) {
   const row = await env.DB.prepare(`SELECT ${UPDATING_N("?1")} AS n`)
     .bind(judgeId)
@@ -96,8 +103,44 @@ export async function updatingOf(env: ApiBindings, judgeId: string) {
   return row?.n ?? null;
 }
 
+/**
+ * One's own in the 广场 beside what others have (§17), read live: the
+ * version others use only while they may — not one that passed on rules no
+ * 红包 opens on any more, nor a 精选 one whose tests run again failed.
+ */
+export async function usesOf(
+  env: ApiBindings,
+  judgeId: string,
+): Promise<OwnJudgeUse> {
+  const row = await env.DB.prepare(
+    `SELECT p.n AS publicN,
+      EXISTS(SELECT 1 FROM judge_versions kv WHERE kv.judge_id = ?1 AND kv.n = p.n AND ${passedSql("kv")}) AS usable,
+      a.n AS mine,
+      EXISTS(SELECT 1 FROM judge_versions ov WHERE ov.judge_id = ?1 AND ov.n = a.n AND ov.protocol < ${JUDGE_OLDEST_PROTOCOL}) AS old,
+      EXISTS(SELECT 1 FROM judge_features pf WHERE pf.judge_id = ?1 AND pf.pinned = 1) AS pinned
+    FROM (SELECT COALESCE(${featuredVersionSql("?1")}, ${PUBLIC_N("?1")}) AS n) p,
+      (SELECT ${authorVersionSql("?1")} AS n) a`,
+  )
+    .bind(judgeId)
+    .first<{
+      publicN: number | null;
+      usable: number;
+      mine: number | null;
+      old: number;
+      pinned: number;
+    }>();
+  return {
+    mine: row?.old === 1 ? null : (row?.mine ?? null),
+    others: row?.usable === 1 ? row.publicN : null,
+    ...(row?.old === 1 ? { old: true as const } : {}),
+    ...(row?.publicN == null ? { unseen: true as const } : {}),
+    ...(row?.pinned === 1 ? { pinned: true as const } : {}),
+  };
+}
+
 type CardRow = {
   id: string;
+  authorId: string;
   name: string;
   description: string;
   username: string;
@@ -132,8 +175,14 @@ const GOES_ONLINE = (judgeId: string, n: string) =>
   `EXISTS(SELECT 1 FROM judge_versions nv WHERE nv.judge_id = ${judgeId} AND nv.n = ${n}
     AND (nv.network IS NOT NULL OR json_extract(nv.declarations, '$.hooks.backend') IS NOT NULL))`;
 
-/** A card's columns; `version` the expression for the version others use. */
-const CARD = (version: string) => `j.id, j.name, j.description,
+/**
+ * A card's columns; `version` the expression for the version others use, a
+ * run behind in 大家做的 (judge_stats) — not whether it is a 旧判定器, which
+ * keeps others off it: over as soon as a new version opens a 红包.
+ */
+const CARD = (
+  version: string,
+) => `j.id, j.author_id AS authorId, j.name, j.description,
   u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl,
   u.provider, u.external_id AS externalId, b.id AS basedOnId, bu.username AS basedOnUsername, bu.display_name AS basedOnDisplayName,
   bu.avatar_url AS basedOnAvatarUrl,
@@ -142,8 +191,9 @@ const CARD = (version: string) => `j.id, j.name, j.description,
   ${GOES_ONLINE("j.id", version)} AS network,
   (SELECT json_extract(pv.declarations, '$.meta.page') FROM judge_versions pv
     WHERE pv.judge_id = j.id AND pv.n = ${version}) AS page,
-  (SELECT ov.protocol < ${JUDGE_OLDEST_PROTOCOL} FROM judge_versions ov
-    WHERE ov.judge_id = j.id AND ov.n = ${version}) AS old,
+  (SELECT ov.protocol < ${JUDGE_OLDEST_PROTOCOL} AND (EXISTS(SELECT 1 FROM judge_features pf WHERE pf.judge_id = j.id AND pf.pinned = 1)
+      OR NOT EXISTS(SELECT 1 FROM judge_versions kv WHERE kv.judge_id = j.id AND ${openedVersionSql("kv")}))
+    FROM judge_versions ov WHERE ov.judge_id = j.id AND ov.n = ${version}) AS old,
   ${UPDATING_N("j.id")} AS updating,
   j.outdated_at AS outdatedAt, j.notice, j.notice_at AS noticeAt,
   s.hongbao, s.judged, s.claimed, s.last_opened_at AS lastOpenedAt`;
@@ -248,11 +298,22 @@ function readCursor(value: string | undefined, sort: "recent" | "used") {
 export async function listSquareJudges(
   env: ApiBindings,
   query: { tab: "featured" | "all"; sort: "recent" | "used"; cursor?: string },
+  viewerId?: string,
 ): Promise<SquareJudgeList> {
   const [{ networkEnabled }, { pageEnabled }] = await Promise.all([
     readJudgeSettings(env),
     readBalanceSettings(env),
   ]);
+  // The viewer's own says what others have (§17).
+  const cards = (rows: CardRow[]) =>
+    Promise.all(
+      rows.map(async (row) => ({
+        ...cardOf(env, row, pageEnabled),
+        ...(row.authorId === viewerId
+          ? { uses: await usesOf(env, row.id) }
+          : {}),
+      })),
+    );
   if (query.tab === "featured") {
     // The version each has now worked out once, not at each of a card's
     // columns that read it.
@@ -263,9 +324,9 @@ export async function listSquareJudges(
         ${CARD_JOINS} WHERE ${IN_SQUARE} ORDER BY f.position, f.created_at`).all<CardRow>()
     ).results;
     return {
-      items: rows
-        .filter((row) => networkEnabled || row.network !== 1)
-        .map((row) => cardOf(env, row, pageEnabled)),
+      items: await cards(
+        rows.filter((row) => networkEnabled || row.network !== 1),
+      ),
       nextCursor: null,
     };
   }
@@ -302,7 +363,7 @@ export async function listSquareJudges(
   const page = rows.slice(0, PAGE_SIZE);
   const last = page.at(-1);
   return {
-    items: page.map((row) => cardOf(env, row, pageEnabled)),
+    items: await cards(page),
     nextCursor:
       rows.length > PAGE_SIZE && last
         ? btoa(
@@ -320,7 +381,6 @@ export async function listSquareJudges(
 type Viewer = { id: string; isAdmin: boolean } | null;
 
 type PageRow = CardRow & {
-  authorId: string;
   codePublic: "ended" | "always";
   listedAt: number | null;
   takenDownAt: number | null;
@@ -334,7 +394,7 @@ type PageRow = CardRow & {
 async function visibleJudge(env: ApiBindings, judgeId: string, viewer: Viewer) {
   const row = await env.DB.prepare(`SELECT ${CARD(
     `COALESCE(${featuredVersionSql("j.id")}, s.public_n)`,
-  )}, j.author_id AS authorId, j.code_public AS codePublic, j.listed_at AS listedAt,
+  )}, j.code_public AS codePublic, j.listed_at AS listedAt,
       j.taken_down_at AS takenDownAt, j.taken_down_reason AS takenDownReason
     FROM judges j ${CARD_JOINS} WHERE j.id = ?1`)
     .bind(judgeId)
@@ -378,17 +438,11 @@ async function openedVersions(
   }));
 }
 
-/**
- * One's own newest version that passed its tests and was not withdrawn:
- * what 用它发红包 takes for its author.
- */
+/** One's own version 用它发红包 takes for its author. */
 async function newestPassedOf(env: ApiBindings, judgeId: string) {
-  const row = await env.DB.prepare(
-    `SELECT n FROM judge_versions WHERE judge_id = ? AND passed = 1 AND withdrawn_at IS NULL
-      ORDER BY n DESC LIMIT 1`,
-  )
+  const row = await env.DB.prepare(`SELECT ${authorVersionSql("?1")} AS n`)
     .bind(judgeId)
-    .first<{ n: number }>();
+    .first<{ n: number | null }>();
   return row?.n ?? null;
 }
 
@@ -430,6 +484,7 @@ export async function judgePage(
   const shown = own || row.codePublic === "always";
   return {
     ...cardOf(env, row, pageEnabled),
+    ...(own && listed ? { uses: await usesOf(env, judgeId) } : {}),
     own,
     listed,
     codePublic: row.codePublic,
@@ -640,8 +695,8 @@ export async function borrowedVersion(
     )
       .bind(activityId, judgeId, n)
       .first());
-  // 在更新 (§17): none picks it anew until the author's newest version
-  // opens a 红包; a draft that has it already keeps it.
+  // 在更新 (§17): no version others may use, until the author's newest
+  // opens a 红包; a draft that has one already keeps it.
   if (
     judge &&
     !kept &&
@@ -652,7 +707,7 @@ export async function borrowedVersion(
     throw new ActivityError(
       409,
       "JUDGE_UPDATING",
-      "作者正在更新这个判定器，要等作者用新版本开放一个红包后才能用。",
+      "原来的版本是按旧规则写的，不能再用来发新红包，要等作者用新版本开放一个红包后才能用。",
     );
   const usable =
     judge &&

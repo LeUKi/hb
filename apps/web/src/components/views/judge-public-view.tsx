@@ -24,6 +24,8 @@ import {
   JudgeSource,
   JudgeTags,
   networkWords,
+  ownNewer,
+  ownUseWords,
   statsLine,
   writtenAddress,
 } from "../judges/judge-bits";
@@ -507,20 +509,16 @@ function UsedBy({
 }
 
 /**
- * Whether others can use one's own, under its title, and what makes it so;
- * null when they can. Taken down, the callout below says it.
+ * Whether others can use one's own, under its title, and what makes it so
+ * (§17); null when they use the version its author does. Taken down, the
+ * callout below says it.
  */
 function ownStanding(judge: JudgePage) {
   if (judge.takenDown) return null;
   if (!judge.version)
     return "还没有能用的版本。到“编辑”里部署一个新版本，测试全过后就能用它发红包。";
   if (!judge.listed) return "没有加入判定器广场，别人看不到也用不了。";
-  if (judge.onlyMine)
-    return "已加入判定器广场，用它开放一个红包以后，别人才能看到和使用。";
-  // 在更新 (§17), in 编辑's words.
-  if (judge.updating !== undefined)
-    return `别人暂时用不了：你用第 ${judge.updating} 版开放一个红包后，别人就能用这一版。`;
-  return null;
+  return judge.uses ? ownUseWords(judge.uses) : null;
 }
 
 export function PublicJudgePage({
@@ -607,8 +605,8 @@ export function PublicJudgePage({
             {/* 在更新 (judge-square §17): why, and until when. */}
             {judge.updating !== undefined && !judge.own && (
               <span className="mt-2 block text-ink-2">
-                作者部署了新的第 {judge.updating}{" "}
-                版，用它开放一个红包以后，大家才能再用这个判定器。
+                原来的版本是按旧规则写的，不能再用来发新红包。作者部署了新的第{" "}
+                {judge.updating} 版，用它开放一个红包以后，大家就能用。
               </span>
             )}
           </>
@@ -641,12 +639,8 @@ export function PublicJudgePage({
                   <SendWithJudge
                     judgeId={judge.id}
                     signedIn={Boolean(viewerId)}
-                    share={
-                      !judge.own ||
-                      (judge.listed &&
-                        !judge.onlyMine &&
-                        judge.updating === undefined)
-                    }
+                    n={ownNewer(judge.uses)}
+                    share={!judge.own || (judge.uses?.others ?? null) !== null}
                   />
                 )
               )}

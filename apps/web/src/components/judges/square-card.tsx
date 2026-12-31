@@ -3,13 +3,23 @@ import { useNavigate } from "@tanstack/react-router";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { radius, Squircle } from "../ui/squircle";
-import { JudgeMark, JudgeSource, JudgeTags, statsLine } from "./judge-bits";
+import { StatusChip } from "../ui/status-chip";
+import {
+  JudgeMark,
+  JudgeSource,
+  JudgeTags,
+  ownNewer,
+  ownUseWords,
+  statsLine,
+} from "./judge-bits";
 import { SendWithJudge } from "./send-with-judge";
 
 /**
  * A 判定器 in the 广场 (§8 卡片): what it is, whose, its numbers and tags;
  * 用它发红包 and 查看; one waiting for its author (在更新, §17, or a
- * 旧判定器) says why instead.
+ * 旧判定器) says why instead. One's own is marked 我的 and never waits: it
+ * goes with its newest version, which the button names when others are not on
+ * it, and says what others have.
  */
 export function SquareJudgeCard({
   judge,
@@ -24,7 +34,10 @@ export function SquareJudgeCard({
   busy?: boolean;
 }) {
   const navigate = useNavigate();
-  const waiting = waitingWords(judge);
+  const { uses } = judge;
+  const waiting = uses ? null : waitingWords(judge);
+  const newer = ownNewer(uses);
+  const beside = uses && ownUseWords(uses);
   return (
     <Squircle radius={radius.card}>
       {/* As tall as its row: the buttons stand at the foot, in one line
@@ -33,9 +46,12 @@ export function SquareJudgeCard({
         <div className="flex min-w-0 items-center gap-3">
           <JudgeMark />
           <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">
-            <h3 className="truncate text-base font-semibold text-ink">
-              {judge.name}
-            </h3>
+            <span className="flex min-w-0 items-center gap-2">
+              <h3 className="truncate text-base font-semibold text-ink">
+                {judge.name}
+              </h3>
+              {uses && <StatusChip>我的</StatusChip>}
+            </span>
             <span className="text-xs text-ink-3">
               <JudgeSource judge={judge} />
             </span>
@@ -50,6 +66,7 @@ export function SquareJudgeCard({
           {statsLine(judge.stats)}
         </p>
         <JudgeTags judge={judge} />
+        {beside && <p className="text-xs text-ink-2">{beside}</p>}
         <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-1">
           {waiting ? (
             <span className="text-sm text-ink-3">{waiting}</span>
@@ -63,14 +80,19 @@ export function SquareJudgeCard({
                   if (!busy) onPick();
                 }}
               >
-                用这个
+                {newer ? `用第 ${newer} 版` : "用这个"}
               </Button>
               <ButtonLink href={`/judges/${encodeURIComponent(judge.id)}`}>
                 查看 ↗
               </ButtonLink>
             </>
           ) : (
-            <SendWithJudge judgeId={judge.id} signedIn={signedIn} />
+            <SendWithJudge
+              judgeId={judge.id}
+              signedIn={signedIn}
+              n={newer}
+              share={!uses || uses.others !== null}
+            />
           )}
           {onPick && waiting && (
             <ButtonLink href={`/judges/${encodeURIComponent(judge.id)}`}>
@@ -97,9 +119,9 @@ export function SquareJudgeCard({
 }
 
 /**
- * Why others can't use it now, in place of 用它发红包: its author has a
- * newer version that has not opened a 红包 (在更新, judge-square §17), or
- * it is a 旧判定器 (multi-prize §3.6); null when they can.
+ * Why others can't use it now, in place of 用它发红包: it is a 旧判定器
+ * (multi-prize §3.6), and its author's newer version has not opened a 红包
+ * (在更新, judge-square §17) or there is none; null when they can.
  */
 export function waitingWords(judge: Pick<SquareJudge, "old" | "updating">) {
   if (judge.updating !== undefined) return "作者正在更新，暂时用不了";

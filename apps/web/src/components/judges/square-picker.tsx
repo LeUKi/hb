@@ -1,3 +1,4 @@
+import type { MyJudge } from "@hb/contracts";
 import { X } from "lucide-react";
 import { useId, useState } from "react";
 import { cn } from "../../lib/cn";
@@ -9,7 +10,7 @@ import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
 import { Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
-import { JudgeMark } from "./judge-bits";
+import { JudgeMark, ownUseWords } from "./judge-bits";
 import { SquareJudgeCard } from "./square-card";
 
 // 去判定器广场挑一个 › (docs/judge-square-design.md §6, §15.4): the 广场
@@ -17,6 +18,17 @@ import { SquareJudgeCard } from "./square-card";
 // 查看 ↗ — so what is filled in stays; and the 广场 in a new tab.
 
 type Tab = "featured" | "all" | "mine";
+
+/**
+ * What to know before picking one's own: what others have of it (§17), or,
+ * out of the 广场, that its tests run again first (multi-prize §3.6).
+ */
+const besideOf = ({ uses, usable }: MyJudge) =>
+  uses
+    ? ownUseWords(uses)
+    : usable?.old
+      ? "旧判定器，用之前要按新规则重新跑一遍测试"
+      : null;
 
 export function SquarePicker({
   open,
@@ -36,11 +48,12 @@ export function SquarePicker({
   const [tab, setTab] = useState<Tab>("featured");
   const [sort, setSort] = useState<"recent" | "used">("recent");
   const featured = useSquareJudges(
+    userId,
     "featured",
     "recent",
     open && tab === "featured",
   );
-  const all = useSquareJudges("all", sort, open && tab === "all");
+  const all = useSquareJudges(userId, "all", sort, open && tab === "all");
   const mine = useMyJudges(userId, open && tab === "mine");
   const square = tab === "all" ? all : featured;
   const cards = square.data?.pages.flatMap((page) => page.items) ?? [];
@@ -204,10 +217,9 @@ export function SquarePicker({
                               已被站长撤下，不能用来发红包
                             </span>
                           ) : (
-                            // Multi-prize §3.6: its tests run again first.
-                            judge.usable?.old && (
-                              <span className="text-xs text-ink-3">
-                                旧判定器，用之前要按新规则重新跑一遍测试
+                            besideOf(judge) && (
+                              <span className="text-xs text-ink-2">
+                                {besideOf(judge)}
                               </span>
                             )
                           )}
