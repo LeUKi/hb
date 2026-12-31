@@ -5,6 +5,7 @@
 import {
   type CodeFailureList,
   type JudgeNote,
+  type JudgeRunHook,
   type LdcActivityInput,
   ldcTotalMinor,
   maxEachOf,
@@ -23,6 +24,7 @@ import { decryptString } from "../security/crypto";
 import { declarationsFor, judgedParams } from "./params";
 import { FAILURES_TO_PAUSE } from "./pause";
 import { publicJudge } from "./public";
+import { hostOf, latestFailures } from "./record-views";
 import { SEALED_DETAIL, sealedNow } from "./sealed";
 import { fetchesOf, findJudgeRow, judgeData } from "./storage";
 import { wakesOf } from "./wake";
@@ -101,32 +103,26 @@ export async function listFailures(
 ): Promise<CodeFailureList> {
   const activity = await ownedCode(env, activityId, authorId);
   const [failures, judge, closed] = await Promise.all([
-    env.DB.prepare(`SELECT f.kind, f.detail, f.created_at AS at, u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl
-      FROM code_failures f JOIN users u ON u.id = f.user_id
-      WHERE f.activity_id = ? ORDER BY f.created_at DESC, f.id DESC LIMIT 50`)
-      .bind(activityId)
-      .all<{
-        kind: CodeFailureList["items"][number]["kind"];
-        detail: string;
-        at: number;
-        username: string;
-        displayName: string;
-        avatarUrl: string | null;
-      }>(),
+    latestFailures(env, activityId, 50),
     findJudgeRow(env, activityId),
     sealedNow(env, activity),
   ]);
   return {
-    items: failures.results.map((row) => ({
+    items: failures.map((row) => ({
       at: new Date(row.at).toISOString(),
       kind: row.kind,
       // 封票 (docs/judge-wake-design.md §5): it may quote what was typed.
       detail: closed ? SEALED_DETAIL : row.detail,
-      user: {
-        username: row.username,
-        displayName: row.displayName,
-        avatarUrl: row.avatarUrl,
-      },
+      user:
+        row.userId === null
+          ? null
+          : {
+              username: row.username,
+              displayName: row.displayName,
+              avatarUrl: row.avatarUrl,
+            },
+      ...(row.userId === null ? { hook: row.hook as JudgeRunHook } : {}),
+      ...hostOf(row.backend),
     })),
     failuresInRow: judge?.failuresInRow ?? 0,
     failuresToPause: FAILURES_TO_PAUSE,

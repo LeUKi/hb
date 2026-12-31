@@ -13,7 +13,7 @@ import {
   LDC_UNIT,
   type ManagedActivity,
 } from "@hb/contracts";
-import { AlarmClock, BellRing, X } from "lucide-react";
+import { AlarmClock, BellRing, Coins, Flag, Server, X } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -35,6 +35,7 @@ import {
   useJudgeRecordFacts,
   useJudgeTimeline,
 } from "../../lib/judge";
+import { runLabel } from "../../lib/judge-runs";
 import {
   agoLabel,
   clockLabel,
@@ -292,7 +293,13 @@ function WakeBody({
             {row.detail}
           </p>
         )}
-        <p className="text-sm text-ink-2">这次什么都没有改，红包暂停了领取。</p>
+        <p className="text-sm text-ink-2">
+          {row.paused === false
+            ? row.hook === "onHongbaoEnd"
+              ? "这次什么都没有改，待结算的按当时的金额发。"
+              : "这次什么都没有改。"
+            : "这次什么都没有改，红包暂停了领取。"}
+        </p>
       </>
     );
   return (
@@ -346,7 +353,7 @@ function RecordBody({
         (row.input === undefined ? (
           // Another's, of a 封票 one (docs/judge-wake-design.md §5).
           <p className="text-sm text-ink-3">结束后才看得到</p>
-        ) : (
+        ) : row.join ? null : (
           <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink">
             {row.input}
           </p>
@@ -405,6 +412,14 @@ function RecordRow({
   const inTimeline = onOpen !== undefined;
   const wake = row.kind === "wake" ? row : null;
   const news = isNews(row, inTimeline);
+  const RunIcon =
+    wake?.hook === "onBackendEvent"
+      ? Server
+      : wake?.hook === "onHongbaoRaise"
+        ? Coins
+        : wake?.hook === "onHongbaoEnd"
+          ? Flag
+          : AlarmClock;
   // It ran late (paused, or the site was down): when it was meant to.
   const due = wake ? Date.parse(wake.dueAt) : at;
   const when = (
@@ -412,10 +427,13 @@ function RecordRow({
       {row.kind === "moved"
         ? `${row.user.displayName}的第 ${row.attempt} 次 · `
         : row.kind === "judged"
-          ? `第 ${row.attempt} 次 · `
+          ? `${row.join ? "参加" : `第 ${row.attempt} 次`} · `
           : wake && !inTimeline
-            ? `${news ? "新消息" : "定时更新"} · `
+            ? `${news ? "新消息" : runLabel(wake)} · `
             : ""}
+      {row.kind !== "wake" && row.kind !== "moved" && row.host && (
+        <span className="[overflow-wrap:anywhere]">由 {row.host} 提交 · </span>
+      )}
       <span title={fullTime(at)}>{clockSeconds(at)}</span>
       {wake && at - due >= WAKE_LATE_MS && (
         <>
@@ -435,10 +453,14 @@ function RecordRow({
             {news ? (
               <BellRing aria-hidden="true" className="size-4" />
             ) : (
-              <AlarmClock aria-hidden="true" className="size-4" />
+              <RunIcon aria-hidden="true" className="size-4" />
             )}
           </span>
-          {news ? `给 ${formatCount(row.notified)} 人发了微通知` : "定时更新"}
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {news
+              ? `给 ${formatCount(row.notified)} 人发了微通知`
+              : runLabel(row, true)}
+          </span>
         </span>
       ) : onOpen && row.kind !== "wake" ? (
         <button
@@ -494,7 +516,7 @@ function RecordList({
           <RecordRow
             key={
               row.kind === "wake"
-                ? `wake-${row.n}`
+                ? `wake-${row.id ?? row.n}`
                 : `${row.kind}-${row.user.id}-${row.at}-${row.kind === "failed" ? row.detail : row.attempt}`
             }
             row={row}

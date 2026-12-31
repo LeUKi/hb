@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 import { activityCode, senderPagePath } from "../../lib/activity-route";
 import type { HongbaoActivity, PublicView } from "../../lib/hongbao";
 import { judgeRecordsUrl, useCodeFailures } from "../../lib/judge";
+import { runLabel } from "../../lib/judge-runs";
 import { CREDIT_MERCHANT_URL } from "../../lib/payment-display";
 import { useRefusedMerchant } from "../../lib/payouts";
 import { usePointsDetail } from "../../lib/points";
@@ -81,19 +82,23 @@ function CodeFailures({
       <ul className="grid gap-2">
         {failures.items.slice(0, 3).map((item) => (
           <li
-            key={`${item.at}:${item.user.username}:${item.detail}`}
+            key={`${item.at}:${item.user?.username ?? item.hook}:${item.detail}`}
             className="grid min-w-0 gap-0.5"
           >
             <span className="flex min-w-0 items-baseline gap-1 text-sm text-ink-2">
               <span className="shrink-0 tabular-nums">
                 {clockLabel(Date.parse(item.at))} ·
               </span>
-              <PersonName
-                name={item.user.displayName || item.user.username}
-                username={item.user.username}
-                avatarUrl={item.user.avatarUrl}
-                className="min-w-0"
-              />
+              {item.user ? (
+                <PersonName
+                  name={item.user.displayName || item.user.username}
+                  username={item.user.username}
+                  avatarUrl={item.user.avatarUrl}
+                  className="min-w-0"
+                />
+              ) : (
+                <span className="truncate">{runLabel(item, true)}</span>
+              )}
               <span className="shrink-0">· {failureKinds[item.kind]}</span>
             </span>
             <span className="line-clamp-2 font-mono text-xs break-all text-ink-3">

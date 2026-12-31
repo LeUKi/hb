@@ -7,6 +7,7 @@
 import {
   formatSignedAmount,
   type JudgeNote,
+  type JudgeRunHook,
   type MyJudgment,
   type MyJudgmentList,
 } from "@hb/contracts";
@@ -16,6 +17,7 @@ import { findActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { decryptString } from "../security/crypto";
 import { isOver } from "./public";
+import { hostOf } from "./record-views";
 import { fetchesOf } from "./storage";
 
 export const MY_JUDGMENTS_PAGE = 20;
@@ -64,7 +66,7 @@ export async function myJudgments(
         SELECT * FROM (SELECT j.submission_row_id AS rowId, 0 AS position, j.judged_at AS at, j.attempt,
           NULL AS wake, NULL AS byName, j.paid_minor AS paid, j.note, j.message, e.ciphertext,
           j.fetches_ciphertext AS fetchesCiphertext,
-          m.before_minor AS moveBefore, m.after_minor AS moveAfter, m.settles AS moveSettles
+          m.before_minor AS moveBefore, m.after_minor AS moveAfter, m.settles AS moveSettles, j.hook
         FROM code_judgments j JOIN attempt_events e ON e.submission_row_id = j.submission_row_id
         LEFT JOIN code_judgment_moves m ON m.submission_row_id = j.submission_row_id AND m.position = 0
         WHERE j.activity_id = ?1 AND j.user_id = ?2
@@ -73,7 +75,7 @@ export async function myJudgments(
         UNION ALL
         SELECT * FROM (SELECT m.submission_row_id, m.position, m.created_at, j.attempt,
           NULL, COALESCE(NULLIF(u.display_name, ''), j.username), NULL, NULL, m.message, NULL, NULL,
-          m.before_minor, m.after_minor, m.settles
+          m.before_minor, m.after_minor, m.settles, NULL
         FROM code_judgment_moves m JOIN code_judgments j ON j.submission_row_id = m.submission_row_id
         LEFT JOIN users u ON u.id = j.user_id
         WHERE m.activity_id = ?1 AND m.user_id = ?2 AND m.position > 0
@@ -82,7 +84,8 @@ export async function myJudgments(
         UNION ALL
         SELECT * FROM (SELECT 'wake-' || m.n, ${WAKE_POSITION}, m.created_at, NULL,
           m.n, NULL, NULL, NULL, m.message, NULL, NULL,
-          m.before_minor, m.after_minor, m.settles
+          m.before_minor, m.after_minor, m.settles,
+          (SELECT w.hook FROM judge_wakes w WHERE w.activity_id = m.activity_id AND w.n = m.n)
         FROM judge_wake_moves m
         WHERE m.activity_id = ?1 AND m.user_id = ?2 AND (m.after_minor <> m.before_minor OR m.message IS NOT NULL OR m.settles = 1)
           AND (m.created_at, ${WAKE_POSITION}, 'wake-' || m.n) < (?3, ?4, ?5)
@@ -113,6 +116,8 @@ export async function myJudgments(
         moveBefore: number | null;
         moveAfter: number | null;
         moveSettles: number | null;
+        /** Written with hooks: which it ran. */
+        hook: string | null;
       }>(),
     // Attempts run 0, 1, 2… with none removed (code_judgments_insert_guard,
     // code_judgments_no_delete), so the last one plus one is their count:
@@ -120,12 +125,13 @@ export async function myJudgments(
     // off their own partial index (migration 0075).
     env.DB.prepare(
       `SELECT (SELECT COALESCE(MAX(attempt) + 1, 0) FROM code_judgments WHERE activity_id = ?1 AND user_id = ?2) AS attempts,
+        (SELECT json_extract(hooks, '$.backend') FROM activity_code WHERE activity_id = ?1) AS backend,
         (SELECT COUNT(*) FROM code_judgment_moves WHERE activity_id = ?1 AND user_id = ?2 AND position > 0)
           + (SELECT COUNT(*) FROM judge_wake_moves WHERE activity_id = ?1 AND user_id = ?2
             AND (after_minor <> before_minor OR message IS NOT NULL OR settles = 1)) AS moves`,
     )
       .bind(activityId, userId)
-      .first<{ attempts: number; moves: number }>(),
+      .first<{ attempts: number; moves: number; backend: string | null }>(),
   ]);
   const rows = found.results.slice(0, MY_JUDGMENTS_PAGE);
   // What came back, not what was asked (it may hold the sender's token).
@@ -150,6 +156,11 @@ export async function myJudgments(
     },
     ...(settles && after > 0 ? { amount: formatSignedAmount(after) } : {}),
   });
+  // A backend's doing says whose (the 红包 opened with one at most).
+  const by = (hook: string | null) =>
+    hook === "onBackendUserEvent" || hook === "onBackendEvent"
+      ? hostOf(total?.backend ?? null)
+      : {};
   const items = await Promise.all(
     rows.map(async (row): Promise<MyJudgment> => {
       const at = new Date(row.at).toISOString();
@@ -162,6 +173,8 @@ export async function myJudgments(
           attempt: row.wake,
           at,
           wake: true,
+          ...(row.hook ? { hook: row.hook as JudgeRunHook } : {}),
+          ...by(row.hook),
           ...(row.message ? { message: row.message } : {}),
           ...(row.moveBefore !== row.moveAfter || row.moveSettles === 1
             ? moved
@@ -179,6 +192,7 @@ export async function myJudgments(
       return {
         attempt,
         at,
+        ...by(row.hook),
         input: await decryptString(
           row.ciphertext ?? "",
           env,

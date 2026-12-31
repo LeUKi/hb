@@ -23,7 +23,11 @@ export function mineOf(
         ? { wake: true as const }
         : item.by
           ? { by: item.by.name }
-          : { input: item.input ?? "" }),
+          : {
+              input: item.input ?? "",
+              // Its backend submitted it for them (onBackendUserEvent).
+              ...(item.host ? { source: "backend" as const } : {}),
+            }),
       claimed: item.amount !== undefined,
       ...(item.amount !== undefined
         ? { amount: money.amount(item.amount) }

@@ -929,6 +929,13 @@ export type MyJudgment = {
    * is what it told them.
    */
   wake?: true;
+  /** With `wake`, written with hooks: what it ran at. */
+  hook?: JudgeRunHook;
+  /**
+   * A backend's doing: its onBackendEvent (`wake`), or what it submitted for
+   * them (onBackendUserEvent). Its site.
+   */
+  host?: string;
   /**
    * 我的记录, protocol 5 (docs/multi-prize-design.md §4.1): someone else's
    * judgment that moved them (others), whose; message is what it told them.
@@ -977,7 +984,11 @@ export type CodeFailure = {
   at: string;
   kind: "threw" | "timeout" | "invalid" | "memory";
   detail: string;
-  user: PublicUserProfile;
+  /** Whose submission it was; null for a run nobody submitted for (`hook`). */
+  user: PublicUserProfile | null;
+  hook?: JudgeRunHook;
+  /** The site of the backend that pushed it, for them or for the 红包. */
+  host?: string;
 };
 export type CodeFailureList = {
   /** The latest fifty, newest first. */
@@ -987,6 +998,17 @@ export type CodeFailureList = {
   failuresToPause: number;
   pausedAt: string | null;
 };
+
+/**
+ * What a run nobody submitted for ran at, written with hooks (docs/judge-
+ * hooks-design.md §1); a wake() has none.
+ */
+export type JudgeRunHook =
+  | "onUserTimer"
+  | "onHongbaoTimer"
+  | "onHongbaoRaise"
+  | "onHongbaoEnd"
+  | "onBackendEvent";
 
 /** 判定记录 (docs/judge-records-design.md): who, as the judgment saw them. */
 export type JudgeRecordPerson = PublicUserProfile & {
@@ -1018,6 +1040,10 @@ export type JudgeRecordRow =
       user: JudgeRecordPerson;
       /** 第 N 次, from 1. */
       attempt: number;
+      /** 参加 (onUserJoin): nothing typed, `input` is "". */
+      join?: true;
+      /** A backend submitted it for them (onBackendUserEvent): its site. */
+      host?: string;
       /** Absent while its 红包 is 封票 and has not ended (judge-wake §5). */
       input?: string;
       claimed: boolean;
@@ -1058,9 +1084,16 @@ export type JudgeRecordRow =
        */
       kind: "wake";
       at: string;
-      /** Which, from 1, and when it was due. */
+      /**
+       * Which, from 1, and when it was due. Written with hooks one that
+       * failed has no number, but `id`.
+       */
       n: number;
+      id?: string;
       dueAt: string;
+      hook?: JudgeRunHook;
+      /** onBackendEvent: the site it came from. */
+      host?: string;
       /** How many people's amount it moved, and how many it told by 微通知. */
       people: number;
       notified: number;
@@ -1075,14 +1108,20 @@ export type JudgeRecordRow =
        */
       reveal?: { label: string; rows: number }[];
       ends?: true;
-      /** It failed, which paused the 红包: nothing of it counted. */
+      /**
+       * It failed: nothing of it counted, and it paused the 红包 unless
+       * `paused` is false (only with hooks).
+       */
       failure?: CodeFailure["kind"];
       detail?: string;
+      paused?: false;
     }
   | {
       kind: "failed";
       at: string;
       user: JudgeRecordPerson;
+      /** A backend submitted it for them: its site. */
+      host?: string;
       failure: CodeFailure["kind"];
       detail: string;
     };

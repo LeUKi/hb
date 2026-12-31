@@ -14,6 +14,7 @@ import { NETWORK_LIMITS } from "../../../../../kit/runtime/network.mjs";
 import { useActivityFacts } from "../../lib/activity-facts";
 import { cn } from "../../lib/cn";
 import { moveLabel, useMyJudgments } from "../../lib/judge";
+import { runLabel } from "../../lib/judge-runs";
 import { liveJudgedAtom, liveQueuedAtom } from "../../lib/live-state";
 import { watchWords } from "../../lib/notices";
 import { switchOverlay } from "../../lib/overlay";
@@ -146,12 +147,12 @@ const whoseOf = (item: MyJudgment) =>
   item.wake
     ? isNews(item)
       ? "新消息"
-      : "定时更新"
+      : runLabel(item)
     : item.by
       ? `${item.by.name}的第 ${item.attempt} 次`
       : isJoin(item)
         ? "参加"
-        : `第 ${item.attempt} 次`;
+        : `第 ${item.attempt} 次${item.host ? ` · 由 ${item.host} 提交` : ""}`;
 
 /** One key from 正在判定… to its result: the same row turns. */
 const keyOf = (item: MyJudgment) =>
