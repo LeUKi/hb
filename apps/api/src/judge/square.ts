@@ -395,15 +395,17 @@ type PageRow = CardRow & {
 
 /**
  * A 判定器 as this person may see it (§15.3): in the 广场, their own, any
- * to the 站长, or one they have a 红包 with; 未找到 otherwise.
+ * to the 站长, or one they have a 红包 with; 未找到 otherwise. Its card's
+ * 联网 and 附带网页 are of the version they send with: their own newest for
+ * its author (judgePage), the one others use for anyone else.
  */
 async function visibleJudge(env: ApiBindings, judgeId: string, viewer: Viewer) {
   const row = await env.DB.prepare(`SELECT ${CARD(
-    `COALESCE(${featuredVersionSql("j.id")}, s.public_n)`,
+    `COALESCE(CASE WHEN j.author_id = ?2 THEN ${authorVersionSql("j.id")} END, ${featuredVersionSql("j.id")}, s.public_n)`,
   )}, j.code_public AS codePublic, j.listed_at AS listedAt,
       j.taken_down_at AS takenDownAt, j.taken_down_reason AS takenDownReason
     FROM judges j ${CARD_JOINS} WHERE j.id = ?1`)
-    .bind(judgeId)
+    .bind(judgeId, viewer?.id ?? null)
     .first<PageRow>();
   const listed = row?.listedAt != null && row.takenDownAt === null;
   const own = Boolean(row && viewer && row.authorId === viewer.id);
@@ -454,8 +456,9 @@ async function newestPassedOf(env: ApiBindings, judgeId: string) {
 
 /**
  * 判定器页 (§8): for anyone it is open to, its author too (the user,
- * 2026-11-22: they see it as others do, with 编辑). With no version others
- * use yet, its author sees their own newest that passed (onlyMine).
+ * 2026-11-22), each on the version their 用它发红包 takes: others the one
+ * others use, its author their own newest that passed (§17.3) — with none
+ * others use yet, marked onlyMine.
  */
 export async function judgePage(
   env: ApiBindings,
@@ -463,14 +466,13 @@ export async function judgePage(
   viewer: Viewer,
 ): Promise<JudgePage> {
   const { row, listed, own } = await visibleJudge(env, judgeId, viewer);
-  const [publicN, versions, { pageEnabled }] = await Promise.all([
+  const [publicN, mineN, versions, { pageEnabled }] = await Promise.all([
     publicVersionOf(env, judgeId),
+    own ? newestPassedOf(env, judgeId) : null,
     openedVersions(env, judgeId),
     readBalanceSettings(env),
   ]);
-  const mineN =
-    publicN === null && own ? await newestPassedOf(env, judgeId) : null;
-  const n = publicN ?? mineN;
+  const n = mineN ?? publicN;
   const version =
     n === null
       ? null
@@ -517,7 +519,7 @@ export async function judgePage(
         }
       : null,
     versions,
-    ...(mineN !== null ? { onlyMine: true as const } : {}),
+    ...(publicN === null && mineN !== null ? { onlyMine: true as const } : {}),
     ...((viewer?.isAdmin || own) &&
     row.takenDownAt !== null &&
     row.takenDownReason !== null

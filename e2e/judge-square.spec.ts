@@ -281,8 +281,8 @@ async function mockSquare(page: Page, user: MockUser | null) {
       });
     if (rest.endsWith("/activities"))
       return route.fulfill({ json: { items: [], nextCursor: null } });
-    // One's own, as the API answers its author (2026-11-22): in the 广场
-    // or not as its state says; no version others use, its own newest.
+    // One's own, as the API answers its author (§17.3): in the 广场 or not
+    // as its state says, on the version they open a 红包 with.
     if (rest === `/${MINE}`)
       return route.fulfill({
         json: {
@@ -293,16 +293,15 @@ async function mockSquare(page: Page, user: MockUser | null) {
             description: mine.description,
             own: true,
             listed: mine.listed && !mine.takenDown,
-            ...(mine.publicN !== null
+            ...(mine.usable
               ? {
                   version: guessPage.version && {
                     ...guessPage.version,
-                    n: mine.publicN,
+                    n: mine.usable.n,
                   },
+                  ...(mine.publicN === null ? { onlyMine: true as const } : {}),
                 }
-              : mine.usable
-                ? { onlyMine: true as const }
-                : { version: null, versions: [] }),
+              : { version: null, versions: [] }),
             uses: state.mine.uses,
             ...(mine.takenDown ? { takenDown: mine.takenDown } : {}),
           } satisfies JudgePage,
@@ -692,7 +691,7 @@ test.describe("判定器广场", () => {
     });
   });
 
-  test("自己的判定器页：和别人看到的一样，多一个编辑，到 /edit 改；不在广场写别人看不到，只有按钮；别人能用时用它发红包也带复制用它发红包的链接（2026-11-22）", async ({
+  test("自己的判定器页：和别人看到的是同一页，写的是自己用的那一版，多一个编辑，到 /edit 改；不在广场写别人看不到，只有按钮；别人能用时用它发红包也带复制用它发红包的链接（2026-11-22）", async ({
     page,
   }) => {
     const { state } = await mockSquare(page, member);
@@ -755,6 +754,7 @@ test.describe("判定器广场", () => {
     await expect(
       page.getByRole("link", { name: "用第 2 版发红包", exact: true }),
     ).toHaveAttribute("href", `/new?judge=${MINE}`);
+    await expect(page.getByText(/^第 2 版 · 代码指纹/)).toBeVisible();
     await expect(arrow).toBeVisible();
     // Theirs is a 旧判定器's: others can't use it, and no link of it is
     // worth passing on.

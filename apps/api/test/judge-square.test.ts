@@ -214,7 +214,7 @@ describe("判定器广场", () => {
     });
   });
 
-  it("shows its author its page as others see it; before a version others use, their own newest that passed, marked onlyMine (2026-11-22)", async () => {
+  it("shows its author their own newest that passed, marked onlyMine while others have none (2026-11-22)", async () => {
     const judge = await made();
     const second = unique();
     await check(author, second, TESTS, { id: judge.id });
@@ -236,14 +236,109 @@ describe("判定器广场", () => {
       others: null,
       unseen: true,
     });
-    // 第 1 版 opens a 红包: the version others would use, as they see it.
+    // 第 1 版 opens a 红包: others have it, and theirs is still 第 2 版.
     await opened(judge);
     const page = await pageOf();
     expect(page).toMatchObject({
       own: true,
-      version: { n: 1, code: judge.code },
+      version: { n: 2, code: second },
+      uses: { mine: 2, others: 1 },
     });
     expect(page.onlyMine).toBeUndefined();
+  });
+
+  it("shows its author the version their button names — code, params, defaults, 附带网页, 联网 — and others the one they use (§17.3)", async () => {
+    await settings({ page_enabled: 1 });
+    const version = (name: string, param: string, page: string) =>
+      `export const meta = { name: "猜数字"${page && `, page: "${page}"`} };
+export const params = [{ key: "max", label: "${param}", type: "integer", default: 100 }];
+export const hongbao = { title: "${name}" };
+${unique()}`;
+    const first = version("旧的一版", "最大", "");
+    const deployed = await check(author, first, TESTS, { name: "猜数字" });
+    expect(deployed.body.check.passed).toBe(true);
+    const id = deployed.body.check.judge?.id ?? "";
+    await listed(id);
+    await opened({ id, code: first });
+    await refreshJudgeStats(bindings);
+    const second = version("新的一版", "上限", "https://game.example.com/play");
+    expect((await check(author, second, TESTS, { id })).body.check.passed).toBe(
+      true,
+    );
+    await env.DB.prepare(
+      "UPDATE judge_versions SET network = ? WHERE judge_id = ? AND n = 2",
+    )
+      .bind(JSON.stringify(["https://api.example.com/"]), id)
+      .run();
+    const pageOf = async (user?: Actor) =>
+      (await get<{ judge: JudgePage }>(`/judges/${id}`, user)).body.judge;
+    const shows = (page: JudgePage) => ({
+      n: page.version?.n,
+      code: page.version?.code,
+      param: page.version?.declarations?.params?.[0]?.label,
+      title: page.version?.declarations?.hongbao?.title,
+      asks: page.version?.network,
+      // The tags under its title, and 附带网页's line.
+      network: page.network,
+      page: page.page,
+    });
+    const one = {
+      n: 1,
+      code: first,
+      param: "最大",
+      title: "旧的一版",
+      asks: null,
+      network: false,
+      page: undefined,
+    };
+    const two = {
+      n: 2,
+      code: second,
+      param: "上限",
+      title: "新的一版",
+      asks: ["https://api.example.com/"],
+      network: true,
+      page: "https://game.example.com/play",
+    };
+    // What the form takes for its author is what their page shows.
+    const usable = async () =>
+      (await getMyJudge(bindings, author.id, id)).usable?.n;
+    expect(shows(await pageOf(author))).toEqual(two);
+    expect((await pageOf(author)).uses).toEqual({ mine: 2, others: 1 });
+    expect(await usable()).toBe(2);
+    for (const other of [undefined, await actor()])
+      expect(shows(await pageOf(other))).toEqual(one);
+    // The 站长 sees another's as others do.
+    expect(
+      shows(await judgePage(bindings, id, { id: admin.id, isAdmin: true })),
+    ).toEqual(one);
+    // Its author's stays while 附带网页's switch is off, but for the page.
+    await settings({ page_enabled: 0 });
+    expect(shows(await pageOf(author))).toEqual({ ...two, page: undefined });
+    await settings({ page_enabled: 1 });
+    // Others' on the old rules: their tag, not its author's.
+    await ranOnOldRules(id);
+    expect((await pageOf()).old).toBe(true);
+    expect((await pageOf(author)).old).toBeUndefined();
+    expect(shows(await pageOf(author))).toEqual(two);
+    // Out of the 广场 the same.
+    await setMyJudgeListing(bindings, author.id, id, {
+      listed: false,
+      featurable: false,
+    });
+    expect(shows(await pageOf(author))).toEqual(two);
+    // Once it opened a 红包, everyone sees 第 2 版.
+    await listed(id);
+    await env.DB.prepare(
+      "UPDATE judge_versions SET network = NULL WHERE judge_id = ? AND n = 2",
+    )
+      .bind(id)
+      .run();
+    await opened({ id, code: second });
+    await refreshJudgeStats(bindings);
+    const plain = { ...two, asks: null, network: false };
+    expect(shows(await pageOf())).toEqual(plain);
+    expect(shows(await pageOf(author))).toEqual(plain);
   });
 
   it("lists 站长精选 in the 站长's order, and leaves out any that goes online while 联网 is off", async () => {
@@ -661,7 +756,7 @@ describe("在更新 and 撤回 (§17)", () => {
     expect(seen.updating).toBeUndefined();
     expect(seen.uses).toBeUndefined();
     const own = await pageOf(author);
-    expect(own).toMatchObject({ version: { n: 1 } });
+    expect(own).toMatchObject({ version: { n: 3, code: third } });
     expect(own.uses).toEqual({ mine: 3, others: 1 });
     expect(own.updating).toBeUndefined();
     expect(await getMyJudge(bindings, author.id, judge.id)).toMatchObject({
@@ -736,7 +831,10 @@ describe("在更新 and 撤回 (§17)", () => {
       (await get<{ judge: JudgePage }>(`/judges/${judge.id}`, reader)).body
         .judge;
     expect(await pageOf()).toMatchObject({ updating: 2, version: { n: 1 } });
-    expect((await pageOf(author)).uses).toEqual({ mine: 2, others: null });
+    expect(await pageOf(author)).toMatchObject({
+      version: { n: 2, code: second },
+      uses: { mine: 2, others: null },
+    });
     expect(await getMyJudge(bindings, author.id, judge.id)).toMatchObject({
       publicN: 1,
       updating: 2,
@@ -865,6 +963,11 @@ describe("在更新 and 撤回 (§17)", () => {
         author.id,
         judge.id,
       );
+      // Its author's page shows the one they open with, others' theirs.
+      const pageOf = (id: string) =>
+        judgePage(bindings, judge.id, { id, isAdmin: false });
+      expect((await pageOf(author.id)).version?.n).toBe(usable?.n);
+      expect((await pageOf(admin.id)).version?.n).toBe(publicN);
       return { publicN, usable: usable?.n, uses };
     };
     const waiting = { publicN: 1, usable: 2, uses: { mine: 2, others: 1 } };
@@ -957,11 +1060,11 @@ describe("在更新 and 撤回 (§17)", () => {
     const keeper = await sender();
     const kept = await borrow(judge.id, keeper);
     expect(kept.config.judge).toMatchObject({ version: 1 });
-    // Its author's own page names the one that waits.
+    // Its author's own page shows the one that waits, and names others'.
     const ownPage = async () =>
       (await get<{ judge: JudgePage }>(`/judges/${judge.id}`, author)).body
         .judge;
-    expect(await ownPage()).toMatchObject({ version: { n: 1 } });
+    expect(await ownPage()).toMatchObject({ version: { n: 2, code: second } });
     expect((await ownPage()).uses).toEqual({ mine: 2, others: 1 });
     const pin = (pinned: number) =>
       env.DB.prepare("UPDATE judge_features SET pinned = ? WHERE judge_id = ?")
@@ -969,7 +1072,7 @@ describe("在更新 and 撤回 (§17)", () => {
         .run();
     await pin(1);
     const pinned = { mine: 2, others: 1, pinned: true };
-    expect((await ownPage()).uses).toEqual(pinned);
+    expect(await ownPage()).toMatchObject({ version: { n: 2 }, uses: pinned });
     const mine = await listMyJudges(bindings, author.id);
     expect(mine.find((item) => item.id === judge.id)?.uses).toEqual(pinned);
     const own = await get<SquareJudgeList>("/judges", author);

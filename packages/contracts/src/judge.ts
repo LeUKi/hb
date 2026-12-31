@@ -637,8 +637,10 @@ export type JudgePageVersion = {
 };
 
 /**
- * 判定器页 for anyone it is open to (§8, §15.3): the version others use,
- * its code when public, and the versions that opened a 红包.
+ * 判定器页 for anyone it is open to (§8, §15.3): `version`, the one others
+ * use, its code when public, and the versions that opened a 红包. To its
+ * author `version`, `network` and `page` are of the newest that passed, what
+ * 用它发红包 takes for them (§17.3).
  */
 export type JudgePage = SquareJudge & {
   own: boolean;
@@ -656,10 +658,7 @@ export type JudgePage = SquareJudge & {
     code: string | null;
   } | null;
   versions: JudgePageVersion[];
-  /**
-   * One's own with no version others use yet: `version` is its author's
-   * newest that passed its tests, what 用它发红包 takes for them.
-   */
+  /** One's own, with no version others use yet. */
   onlyMine?: true;
   /** For the 站长 and its author only: taken down, when and why. */
   takenDown?: { at: string; reason: string };
