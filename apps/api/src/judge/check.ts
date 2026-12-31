@@ -599,14 +599,15 @@ async function runChecks(
       return outcome;
     };
     /**
-     * check(), setup() or wake() in the sandbox in use: its timeouts count
-     * as a judgment's do.
+     * check(), a hook, setup() or wake() in the sandbox in use: its timeouts
+     * count as a judgment's do.
      */
     const ask = async (
       asked: (judge: {
         code: string;
         fingerprint: string;
         fresh: number;
+        hooks: boolean;
       }) => Promise<AskOutcome>,
     ): Promise<AskOutcome> => {
       if (timeouts >= SANDBOXES)
@@ -616,6 +617,7 @@ async function runChecks(
         code: input.code,
         fingerprint,
         fresh: sandbox,
+        hooks: hooked,
       });
       if ("failure" in outcome && outcome.failure === "timeout") {
         timeouts += 1;

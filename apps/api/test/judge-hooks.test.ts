@@ -149,6 +149,37 @@ describe("部署", () => {
     ).toBe("onUserJoin");
   });
 
+  it("holds its tests' params to its check()", async () => {
+    const code = `${GAME}
+export const params = [{ key: "most", label: "最多几人", type: "integer", min: 1, max: 9, default: 3 }];
+export const check = ({ most }, { total }) =>
+  most * 100 > total ? [{ key: "most", message: "奖池不够这么多人" }] : [];
+`;
+    const tests = (most: number) =>
+      JSON.stringify({
+        params: { most },
+        tests: [
+          {
+            name: "参加",
+            hook: "onUserJoin",
+            who: "小明",
+            state: { joined: 0 },
+            hongbao: { total: 500 },
+            expect: {},
+          },
+        ],
+      });
+    const good = await check(author, code, tests(3), { name: "钩子" });
+    expect(wrongWith(good)).toEqual([]);
+    expect(good.body.check.passed).toBe(true);
+    const bad = await check(author, code, tests(9), {
+      id: good.body.check.judge?.id ?? "",
+    });
+    expect(wrongWith(bad)).toEqual([
+      expect.stringContaining("奖池不够这么多人"),
+    ]);
+  });
+
   it("goes on with judge() when a hook is only named in a comment", async () => {
     const code = `// 以后换成 onUserSubmit\nexport const judge = ({ input }) => ({ add: Number(input) });\n`;
     const { body } = await check(
