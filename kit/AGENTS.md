@@ -858,7 +858,7 @@ export const onBackendUserEvent = onUserSubmit;
 - 比截止时间还晚的定时不会执行，收尾的事写在 `onHongbaoEnd` 里。
 - 定时执行时报错，马上暂停领取：没有人会再触发一次。联网失败没接住的，红包站自己再试几次。
 - **提醒**只发一条私信，不执行代码：写在这个人那一项的 `reminders: [{ key, at, title, message }]`，每次写都整个换掉，最多 20 条。`title` 是开关上的名字（最多 20 字），`message` 是私信里的话（最多 200 字）。
-- 提醒要玩家自己在网页上打开才会发，代码不能替人打开。网页用 `hb.reminders()` 读，用 `hb.remind(key, on)` 开关，见“SDK”。每打开一条用掉预留的 1 条微通知，不够时红包站会请他补。
+- 提醒要玩家自己在网页上打开才会发，代码不能替人打开。网页用 `hb.reminders()` 读，用 `hb.remind(key, on)` 开关，几条一起写成 `hb.remind([key, key])`，见“SDK”。每打开一条用掉预留的 1 条微通知，不够时红包站会请他补，几条一起也只问一次。
 - 已经打开的提醒，下一次写 `reminders` 时照样带上（`key` 不变）就还是打开的，时间和字可以改。已经发过的 `key` 再写一次，是一条新的提醒，要重新打开。
 
 ### 有人加注：`onHongbaoRaise`
@@ -1045,7 +1045,7 @@ export const onBackendUserEvent = onUserSubmit;
 - `await hb.share({ text })`：在看的人点了按钮时请红包页弹出它的分享窗口，所有带附带网页的红包都能用；分不分享、分享到哪由看的人自己定。`text`（可选，一行字，最多 60 个字）放在分享内容的第一行。链接后面的 `?p=` 是代码给这个人写的 `player.param`，没写就不带，网页定不了它（见“链接参数”）。弹出了是 `{ shared: true }`，没弹出是 `{ shared: false, reason }`，`reason` 是 `away`（他没在看这个红包页）或 `busy`（红包页上开着别的窗口）。写错了报 `TypeError`，不在点击里调用报错（`error.code` 是 `no_gesture`）。
 - `await hb.form()`、`await hb.setParams({ … })`、`hb.on("form", fn)`：发红包的人用你的网页填参数时用，见“用网页填参数”。在红包页旁边 `hb.form()` 是 `null`。
 - `await hb.reserve(count)`：在看的人点了按钮时请他给这个红包预留微通知，一共留到 `count` 条（1–20，已经预留的算在内，只会变多）；玩法让人自己挑哪几次要提醒时用，见“让玩家自己挑提醒”。已经够了马上回；不够就弹窗，他点一次才预留，可用的不够时弹窗带他去小程序增加，加够了自己留好，网页一直等着就行。留好了是 `{ reserved: true, notices }`，没留是 `{ reserved: false, reason, message }`：`notices` 是他关掉了（一条都没多留），`not_joined` 是还没参加过（第一次提交时红包站自己会问），`unavailable` 是之后不会再通知他了，`busy` 是这次没有弹窗（正开着别的弹窗，或者他刚关掉一个），请他再点一次，还有 `login`、`away`、`error`。不在点击里调用报错（`error.code` 是 `no_gesture`）。`hb.me()` 的 `notices` 是他现在预留了几条；`null` 是之后不会再通知他，这时别放预留的按钮。
-- `await hb.reminders()`：判定器给看的人写的提醒，还没到时间的，`[{ key, at, title, message, on }]`，没有是 `[]`；`on` 是他打开了没有。`hb.on("me")` 收到变化以后再调一次。`await hb.remind(key, on)`：在他点了按钮时打开（默认）或关掉一条，返回 `{ saved: true, on }` 或 `{ saved: false, reason, missing, message }`：`notices` 是预留的微通知不够、他又关掉了弹窗（`missing` 是还差几条），`gone` 是这条提醒已经没有了，别的同 `hb.reserve()`。见“事件处理函数”里讲时间表的一段。
+- `await hb.reminders()`：判定器给看的人写的提醒，还没到时间的，`[{ key, at, title, message, on }]`，没有是 `[]`；`on` 是他打开了没有。`hb.on("me")` 收到变化以后再调一次。`await hb.remind(key, on)`：在他点了按钮时打开（默认）或关掉一条，返回 `{ saved: true, on }` 或 `{ saved: false, reason, missing, message }`：`notices` 是预留的微通知不够、他又关掉了弹窗（`missing` 是还差几条），`gone` 是这条提醒已经没有了，别的同 `hb.reserve()`。“全部打开”这种几条一起的，把 `key` 写成数组（最多 20 条）：不够时只弹一次，要么都打开，要么都不动；已经没有了的和 30 天以后的跳过，之后再调 `hb.reminders()` 看哪几条开着。见“事件处理函数”里讲时间表的一段。
 - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
 - 样例：`examples/number-bomb`（数字炸弹）、`examples/scratch-card`（刮刮乐）和用事件处理函数写的 `examples/hot-potato`（烫手山芋），判定器和网页都有。
 

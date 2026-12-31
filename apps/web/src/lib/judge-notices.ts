@@ -7,7 +7,7 @@ import { atom, type useStore } from "jotai";
  * JudgeNoticesDialog they agree to set those aside, or add the ones missing
  * in the 社区小程序; the same submission then goes again. Or its 附带网页
  * asks for more of them (`kept`, hb.reserve()): set aside, and that is all;
- * or for what a reminder takes (hb.remind()), which is then turned on.
+ * or for what reminders take (hb.remind()), which are then turned on.
  */
 export type JudgeNoticesRequest = JudgeNoticesNeeded & {
   activityId: string;
@@ -15,8 +15,11 @@ export type JudgeNoticesRequest = JudgeNoticesNeeded & {
   at: number;
   /** hb.reserve(): how many of `usable` are set aside for it already. */
   kept?: number;
-  /** hb.remind(): the reminder they are for; nothing else about it is told. */
-  reminder?: { key: string; title: string };
+  /**
+   * hb.remind(): the reminders they are for, `title` of one alone; nothing
+   * else about them is told.
+   */
+  reminder?: { keys: string[]; title: string | null };
   /** hb.reserve(): what they have is still being read; nothing to agree to. */
   reading?: boolean;
   /** The last try was not saved. */

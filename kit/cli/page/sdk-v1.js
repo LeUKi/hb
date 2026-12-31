@@ -336,13 +336,20 @@
         : [];
     },
     /**
-     * 替看的人打开或关掉一条提醒；要在他点了网页里的按钮时调用。打开的到时间私信他，用 1 条微通知：
-     * 预留的够就直接打开，不够就弹窗，他点了才预留。
+     * 替看的人打开或关掉一条提醒，或者几条一起（写成数组，最多 20 条）；要在他点了网页里的按钮时
+     * 调用。打开的到时间私信他，每条用 1 条微通知：预留的够就直接打开，不够就弹窗，他点了才预留，
+     * 几条一起也只弹一次。
      */
     async remind(key, on = true) {
-      if (typeof key !== "string" || !key || typeof on !== "boolean")
+      const keys = Array.isArray(key) ? [...new Set(key)] : [key];
+      if (
+        !keys.length ||
+        keys.length > 20 ||
+        keys.some((one) => typeof one !== "string" || !one) ||
+        typeof on !== "boolean"
+      )
         throw new TypeError(
-          "hb.remind：要写成 hb.remind(提醒的 key, true 或 false)",
+          "hb.remind：要写成 hb.remind(提醒的 key, true 或 false)，几条一起写成 hb.remind([key, key])，最多 20 条",
         );
       if (navigator.userActivation && !navigator.userActivation.isActive)
         throw failure(
@@ -356,7 +363,7 @@
           reason: "error",
           message: "红包页要刷新一下才能打开提醒",
         };
-      return ask("remind", { key, on });
+      return ask("remind", { keys, on });
     },
     /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
     async mine(next) {

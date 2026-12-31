@@ -257,8 +257,8 @@ export const notReserved = (
 
 /**
  * Why `hb.remind()` changed nothing (docs/judge-hooks-design.md §5): as
- * `hb.reserve()`; `notices` says how many 微通知 are missing. `gone`: that
- * reminder is not there any more, or its time has passed.
+ * `hb.reserve()`; `notices` says how many 微通知 are missing. `gone`: none
+ * of those reminders is there any more, or their time has passed.
  */
 export type PageRemindReason = PageReserveReason | "gone";
 

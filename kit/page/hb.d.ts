@@ -334,7 +334,7 @@ export interface HbReminder {
 export type HbRemindReason =
   /** 他关掉了预留微通知的弹窗：没有打开，missing 是还差几条。是他自己不要，不是出错 */
   | "notices"
-  /** 这条提醒已经没有了：判定器改掉了，或者过了它的时间。重新调 hb.reminders() */
+  /** 这条提醒（几条一起时是全部）已经没有了：判定器改掉了，或者过了时间。重新调 hb.reminders() */
   | "gone"
   | Exclude<HbReserveReason, "notices">;
 
@@ -541,11 +541,13 @@ export interface Hb {
    */
   reminders(): Promise<HbReminder[]>;
   /**
-   * 替看的人打开（默认）或关掉一条提醒。要在他点了网页里的按钮时调用，否则报错
-   * （error.code 是 no_gesture）。打开的到时间私信他，用 1 条微通知：预留的够就直接打开，
-   * 不够就弹窗，他点了才预留，弹窗开着时一直等着。
+   * 替看的人打开（默认）或关掉一条提醒，或者几条一起（写成数组，最多 20 条）。要在他点了
+   * 网页里的按钮时调用，否则报错（error.code 是 no_gesture）。打开的到时间私信他，每条用 1 条
+   * 微通知：预留的够就直接打开，不够就弹窗，他点了才预留，弹窗开着时一直等着。几条一起只弹
+   * 一次，要么都打开，要么都不动；已经没有了的，和 30 天以后的，跳过。之后调 hb.reminders()
+   * 看哪几条开着。
    */
-  remind(key: string, on?: boolean): Promise<HbRemindResult>;
+  remind(key: string | string[], on?: boolean): Promise<HbRemindResult>;
   /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
   mine(next?: string | null): Promise<{
     total: number;

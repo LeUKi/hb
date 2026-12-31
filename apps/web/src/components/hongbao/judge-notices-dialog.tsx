@@ -39,7 +39,7 @@ function useNow(request: JudgeNoticesRequest | null):
   );
   const reminded = useReminderNotices(
     request?.activityId ?? "",
-    reminder?.key ?? "",
+    reminder?.keys ?? [],
     asking && reminder !== undefined,
   );
   if (!request) return null;

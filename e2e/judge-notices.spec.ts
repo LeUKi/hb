@@ -260,17 +260,19 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
       });
     }
     if (rest.startsWith("/reminders")) {
-      const key =
-        decodeURIComponent(rest.slice("/reminders/".length)) ||
-        new URL(request.url()).searchParams.get("key");
-      const one = state.reminders.find((reminder) => reminder.key === key);
+      const put =
+        request.method() === "PUT"
+          ? (request.postDataJSON() as ReminderInput)
+          : null;
+      const keys =
+        put?.keys ?? new URL(request.url()).searchParams.getAll("key");
+      const some = state.reminders.filter(({ key }) => keys.includes(key));
+      const off = some.filter(({ on }) => !on);
       // One set aside for each that is on; the rest of them is for the next.
-      const need = state.reminders.filter(({ on }) => on).length + 1;
-      let asks = key !== null;
-      if (request.method() === "PUT") {
-        const { on, reserve } = request.postDataJSON() as ReminderInput;
-        asks = on;
-        if (!one)
+      const need = state.reminders.filter(({ on }) => on).length + off.length;
+      if (put) {
+        const { on, reserve } = put;
+        if (!some.length)
           return route.fulfill({
             status: 404,
             json: {
@@ -281,16 +283,16 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
             },
           });
         const missing = Math.max(0, need - state.reserved);
-        if (on && !one.on && reserve && missing <= state.free) {
+        if (on && reserve && missing <= state.free) {
           state.free -= missing;
           state.reserved += missing;
         }
-        if (!on || state.reserved >= need) one.on = on;
+        if (!on || state.reserved >= need) for (const one of some) one.on = on;
       }
       return route.fulfill({
         json: {
           reminders: state.reminders,
-          ...(one && !one.on && asks
+          ...(off.some(({ on }) => !on) && put?.on !== false
             ? {
                 need,
                 next: {
@@ -411,7 +413,7 @@ async function openGame(page: Page) {
     me(): Promise<unknown>;
     reserve(count: number): Promise<unknown>;
     reminders(): Promise<unknown>;
-    remind(key: string, on?: boolean): Promise<unknown>;
+    remind(key: string | string[], on?: boolean): Promise<unknown>;
   };
   return {
     submit: (input: string) =>
@@ -432,7 +434,7 @@ async function openGame(page: Page) {
       ),
     reminders: () =>
       frame.evaluate(() => (window as unknown as { hb: Hb }).hb.reminders()),
-    remind: (key: string, on = true) =>
+    remind: (key: string | string[], on = true) =>
       frame.evaluate(
         ([name, turn]) =>
           (window as unknown as { hb: Hb }).hb.remind(name, turn),
@@ -895,6 +897,25 @@ test.describe("判定器微通知", () => {
       saved: false,
       reason: "gone",
     });
+
+    // Several together: one window for all of them, all of them or none.
+    expect(await game.remind(["early", "last"], false)).toEqual({
+      saved: true,
+      on: false,
+    });
+    state.reserved = 0;
+    state.free = 3;
+    const both = page.getByRole("dialog", { name: "预留 2 条微通知" });
+    const several = game.remind(["early", "last", "gone"]);
+    await expect(both).toContainText(
+      "打开这些提醒，到时间会私信你。打开以后一共 2 条提醒，每条用 1 条微通知。",
+    );
+    await page.waitForTimeout(400);
+    await shot(page, "remind-several");
+    await both.getByRole("button", { name: "预留 2 条并打开" }).click();
+    expect(await several).toEqual({ saved: true, on: true });
+    expect(state.reminders.map(({ on }) => on)).toEqual([true, true]);
+    expect(state.reserved).toBe(2);
   });
 
   test("判定器给自己定的时间：红包页写“你的下次更新”，附带网页从 hb.me() 拿到", async ({

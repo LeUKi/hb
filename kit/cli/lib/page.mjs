@@ -306,9 +306,10 @@ export async function startPage({
           game.reminders?.(url.searchParams.get("who")) ?? [],
         );
       if (request.method === "POST" && url.pathname === "/api/remind") {
-        const { who, key, on, reserve } = await bodyOf(request);
-        const answer = game.remind?.(who, key, on === true, reserve === true);
-        if (answer?.saved) print(`${who} ${on ? "打开" : "关掉"}了提醒 ${key}`);
+        const { who, keys, on, reserve } = await bodyOf(request);
+        const answer = game.remind?.(who, keys, on === true, reserve === true);
+        if (answer?.saved)
+          print(`${who} ${on ? "打开" : "关掉"}了提醒 ${keys.join("、")}`);
         return json(response, answer ?? { saved: false, reason: "gone" });
       }
       // hb.join(): no input; else what the box or hb.submit() sent.

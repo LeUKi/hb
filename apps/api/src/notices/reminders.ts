@@ -55,7 +55,7 @@ async function comingOf(
 }
 
 /**
- * Where they stand with having `key` on beside those that are. Each takes a
+ * Where they stand with having `keys` on beside those that are. Each takes a
  * 微通知 that lasts to its time and a while on: so for any time, as many of
  * those set aside have to last past it as there are reminders from then on.
  * `missing` more do, that last as long as the last of them (`until`). One so
@@ -66,11 +66,11 @@ async function standing(
   activityId: string,
   userId: string,
   reminders: JudgeReminder[],
-  key: string,
+  keys: string[],
   now: number,
 ) {
   const wanted = reminders
-    .filter((one) => one.on || one.key === key)
+    .filter((one) => one.on || keys.includes(one.key))
     .map(({ at }) => at + OPENING_ROOM_MS)
     .filter((until) => !tooFarForNew(until, now));
   const { all, kept, free } = await lastingOf(
@@ -103,49 +103,50 @@ async function standing(
   };
 }
 
-/** GET: theirs, and with `key` where they stand with turning that on. */
+/** GET: theirs, and with `keys` where they stand with turning those on. */
 export async function remindersOf(
   env: ApiBindings,
   activityId: string,
   userId: string | null,
-  key?: string,
+  keys: string[] = [],
   now = Date.now(),
 ): Promise<RemindersView> {
   if (!userId) return { reminders: [] };
   const reminders = await comingOf(env, activityId, userId, now);
-  if (!reminders.some((one) => one.key === key && !one.on))
+  if (!reminders.some((one) => keys.includes(one.key) && !one.on))
     return { reminders };
   const { view } = await standing(
     env,
     activityId,
     userId,
     reminders,
-    key as string,
+    keys,
     now,
   );
   return { reminders, ...view };
 }
 
 /**
- * PUT: one of theirs on or off. On only with enough 微通知 set aside for it
- * and those that are on: too few, nothing changes and the answer says where
- * they stand; with `reserve` the missing are set aside first, all or none.
+ * PUT: one or some of theirs on or off, together. On only with enough 微通知
+ * set aside for them and those that are on: too few, nothing changes and the
+ * answer says where they stand; with `reserve` the missing are set aside
+ * first, all or none. Of several, those gone or too far off yet are left out.
  */
-export async function turnReminder(
+export async function turnReminders(
   env: ApiBindings,
   activityId: string,
   userId: string,
-  key: string,
-  { on, reserve = false }: ReminderInput,
+  { keys, on, reserve = false }: ReminderInput,
   now = Date.now(),
 ): Promise<RemindersView> {
   const read = () => comingOf(env, activityId, userId, now);
   if (!on) {
     await env.DB.prepare(
       `UPDATE judge_timers SET enabled=0
-       WHERE activity_id=? AND user_id=? AND kind='reminder' AND key=? AND enabled=1`,
+       WHERE activity_id=? AND user_id=? AND kind='reminder' AND enabled=1
+         AND key IN (SELECT value FROM json_each(?))`,
     )
-      .bind(activityId, userId, key)
+      .bind(activityId, userId, JSON.stringify(keys))
       .run();
     return { reminders: await read() };
   }
@@ -153,21 +154,25 @@ export async function turnReminder(
   let setAside = false;
   for (let left = TRIES; ; left -= 1) {
     const reminders = await read();
-    const reminder = reminders.find((one) => one.key === key);
-    if (!reminder)
+    const asked = reminders.filter((one) => keys.includes(one.key));
+    if (!asked.length)
       throw new ActivityError(
         404,
         "REMINDER_NOT_FOUND",
         "这条提醒已经没有了，可能过了时间。",
       );
-    if (reminder.on) return { reminders };
+    const off = asked.filter((one) => !one.on);
+    if (!off.length) return { reminders };
     if (!noticesOn || !kinds.judge)
       throw new ActivityError(
         409,
         "REMINDER_UNAVAILABLE",
         "微通知暂时关闭，不能打开提醒。",
       );
-    if (tooFarForNew(reminder.at + OPENING_ROOM_MS, now))
+    const turning = off.filter(
+      ({ at }) => !tooFarForNew(at + OPENING_ROOM_MS, now),
+    );
+    if (!turning.length)
       throw new ActivityError(
         409,
         "REMINDER_UNAVAILABLE",
@@ -178,7 +183,7 @@ export async function turnReminder(
       activityId,
       userId,
       reminders,
-      key,
+      turning.map(({ key }) => key),
       now,
     );
     if (missing > 0) {
@@ -198,15 +203,15 @@ export async function turnReminder(
     // As many on as were counted: another turned on meanwhile takes its own.
     const turned = await env.DB.prepare(
       `UPDATE judge_timers SET enabled=1
-       WHERE activity_id=?1 AND user_id=?2 AND kind='reminder' AND key=?3 AND enabled=0 AND due_at=?4
+       WHERE activity_id=?1 AND user_id=?2 AND kind='reminder' AND enabled=0
+         AND (key, due_at) IN (SELECT value->>0, value->>1 FROM json_each(?3))
          AND (SELECT COUNT(*) FROM judge_timers o WHERE o.activity_id=?1 AND o.user_id=?2
-           AND o.kind='reminder' AND o.enabled=1 AND o.due_at>?5)=?6`,
+           AND o.kind='reminder' AND o.enabled=1 AND o.due_at>?4)=?5`,
     )
       .bind(
         activityId,
         userId,
-        key,
-        reminder.at,
+        JSON.stringify(turning.map(({ key, at }) => [key, at])),
         now,
         reminders.filter((one) => one.on).length,
       )

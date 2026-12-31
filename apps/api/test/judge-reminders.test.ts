@@ -101,19 +101,19 @@ async function ask<T>(user: Actor | null, path: string) {
   );
   return (await response.json()) as T;
 }
-const read = (id: string, user: Actor | null, key?: string) =>
+const read = (id: string, user: Actor | null, ...keys: string[]) =>
   ask<RemindersView>(
     user,
-    `/activities/${id}/reminders${key ? `?key=${key}` : ""}`,
+    `/activities/${id}/reminders?${keys.map((key) => `key=${key}`).join("&")}`,
   );
 async function turn(
   id: string,
   user: Actor,
-  key: string,
+  keys: string | string[],
   body: Record<string, unknown> = { on: true },
 ) {
   const response = await app.request(
-    `${origin}/api/activities/${id}/reminders/${key}`,
+    `${origin}/api/activities/${id}/reminders`,
     {
       method: "PUT",
       headers: {
@@ -122,7 +122,7 @@ async function turn(
         "X-CSRF-Token": user.csrf,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ keys: [keys].flat(), ...body }),
     },
     bindings,
     {
@@ -255,6 +255,44 @@ describe("a reminder (docs/judge-hooks-design.md §5)", () => {
     await fill(user, `judge:${id}`, 1);
     await Promise.all([turn(id, user, "a"), turn(id, user, "b")]);
     expect(on(await read(id, user))).toHaveLength(1);
+  });
+
+  it("turns several on or off together, all of them or none, but those gone", async () => {
+    const user = await actor();
+    const id = await offering(
+      `[${one("a", "at + 3600000")}, ${one("b", "at + 7200000")}, ${one("c", "at + 10800000")}, ${one("far", "at + 32 * 86400000")}]`,
+      {},
+      { deadline: { mode: "duration", value: 40, unit: "days" } },
+    );
+    await join(id, user);
+    await fill(user, `judge:${id}`, 1);
+    await turn(id, user, "c");
+    await fill(user, "any", 1);
+    expect(await turn(id, user, ["a", "b", "c"])).toMatchObject({
+      status: 200,
+      need: 3,
+      next: { reserved: 1, free: 1, fit: 1 },
+    });
+    expect(await read(id, user, "a", "b")).toMatchObject({ need: 3 });
+    // One short: none of them, and nothing set aside.
+    expect(
+      on(await turn(id, user, ["a", "b"], { on: true, reserve: true })),
+    ).toEqual(["c"]);
+    expect(await kept(user)).toEqual({ any: 1, [`judge:${id}`]: 1 });
+    await fill(user, "any", 1);
+    // One of them is no more, another too far off for one given today.
+    expect(
+      on(
+        await turn(id, user, ["a", "gone", "b", "far"], {
+          on: true,
+          reserve: true,
+        }),
+      ),
+    ).toEqual(["a", "b", "c"]);
+    expect(await kept(user)).toEqual({ [`judge:${id}`]: 3 });
+    expect(on(await turn(id, user, ["a", "c"], { on: false }))).toEqual(["b"]);
+    expect((await turn(id, user, ["gone"])).status).toBe(404);
+    expect((await turn(id, user, [])).status).toBe(400);
   });
 
   it("waits until one given today would last to it, and while 微通知 are off", async () => {

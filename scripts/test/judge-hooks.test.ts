@@ -1296,13 +1296,13 @@ describe("npm run page with hooks", () => {
         title: "最后一小时",
         on: false,
       });
-      const remind = { who: "小明", key: "last", on: true };
+      const remind = { who: "小明", keys: ["last"], on: true };
       expect(await ask("/api/remind", remind)).toEqual({
         saved: true,
         on: true,
       });
       expect((await of("/api/reminders", "小明"))[0].on).toBe(true);
-      expect(await ask("/api/remind", { ...remind, key: "other" })).toEqual({
+      expect(await ask("/api/remind", { ...remind, keys: ["other"] })).toEqual({
         saved: false,
         reason: "gone",
       });
@@ -1360,12 +1360,16 @@ describe("npm run page with hooks", () => {
     const { page, ask, of } = await play(dir);
     try {
       await ask("/api/join", { who: "小明" });
-      const remind = { who: "小明", key: "last", on: true };
+      const remind = { who: "小明", keys: ["last"], on: true };
       expect(await ask("/api/remind", remind)).toEqual({
         need: 1,
         kept: 0,
         title: "最后一小时",
       });
+      // Several at once are asked for once, those gone left out.
+      expect(
+        await ask("/api/remind", { ...remind, keys: ["last", "gone"] }),
+      ).toEqual({ need: 1, kept: 0, title: null });
       expect((await of("/api/reminders", "小明"))[0].on).toBe(false);
       expect(await ask("/api/remind", { ...remind, reserve: true })).toEqual({
         saved: true,

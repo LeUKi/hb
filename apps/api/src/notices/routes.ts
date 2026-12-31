@@ -60,7 +60,7 @@ import {
   myReminders,
   reminderOffStatement,
   remindersOf,
-  turnReminder,
+  turnReminders,
 } from "./reminders";
 
 const RECENT_MS = 30 * 86_400_000;
@@ -429,7 +429,7 @@ export const noticeRoutes = new Hono<ApiContext>()
     return c.json(view);
   })
   // The reminders a 红包's 判定器 offers this viewer (docs/judge-hooks-design.md
-  // §5), and with `?key=` what turning that one on takes.
+  // §5), and with `?key=`, once or more, what turning those on takes.
   .get("/activities/:id/reminders", async (c) => {
     const session = await getOptionalSession(c);
     return c.json(
@@ -437,12 +437,12 @@ export const noticeRoutes = new Hono<ApiContext>()
         c.env,
         c.req.param("id"),
         session?.user.id ?? null,
-        c.req.query("key"),
+        c.req.queries("key"),
       ),
     );
   })
-  // One of them on or off. Its 红包 sends it at its time by its own alarm.
-  .put("/activities/:id/reminders/:key", async (c) => {
+  // Some of them on or off. Their 红包 sends each at its time by its own alarm.
+  .put("/activities/:id/reminders", async (c) => {
     const session = await requireProtectedMutation(c);
     const input = reminderInputSchema.safeParse(
       await c.req.json().catch(() => null),
@@ -450,13 +450,7 @@ export const noticeRoutes = new Hono<ApiContext>()
     if (!input.success)
       throw new ActivityError(400, "INVALID_REMINDER", "设置无效");
     const id = c.req.param("id");
-    const view = await turnReminder(
-      c.env,
-      id,
-      session.user.id,
-      c.req.param("key"),
-      input.data,
-    );
+    const view = await turnReminders(c.env, id, session.user.id, input.data);
     if (input.data.on && view.need === undefined)
       c.executionCtx.waitUntil(armReminders(c.env, id));
     return c.json(view);

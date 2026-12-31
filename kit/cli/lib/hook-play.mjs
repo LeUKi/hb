@@ -334,24 +334,32 @@ export async function openHookPlay({
     },
     /**
      * hb.remind(): `{ saved, on }`, why not, or `{ need, kept }`: how many
-     * 微通知 it takes in all, to be asked for first (`reserve`).
+     * 微通知 it takes in all, to be asked for first (`reserve`). Those of
+     * several that are gone are left out.
      */
-    remind: (who, key, on, reserve) => {
+    remind: (who, wanted, on, reserve) => {
       const person = desk.personOf(who);
       const { id } = person?.user ?? {};
-      const found = person?.reminders.find((one) => one.key === key);
+      const found =
+        person?.reminders.filter((one) => wanted.includes(one.key)) ?? [];
       if (person && !canRemind(person))
         return { saved: false, reason: "unavailable" };
-      if (!found) return { saved: false, reason: "gone" };
+      if (!found.length) return { saved: false, reason: "gone" };
       const keys = reminding.get(id) ?? new Set();
       reminding.set(id, keys);
-      if (!on) keys.delete(key);
+      if (!on) for (const { key } of found) keys.delete(key);
       else {
-        const need = new Set([...keys, key]).size;
+        const all = new Set([...keys, ...found.map(({ key }) => key)]);
+        const need = all.size;
         const kept = notices.left(id);
-        if (kept < need && !reserve) return { need, kept, title: found.title };
+        if (kept < need && !reserve)
+          return {
+            need,
+            kept,
+            title: wanted.length > 1 ? null : found[0].title,
+          };
         notices.reserve(id, need);
-        keys.add(key);
+        for (const key of all) keys.add(key);
       }
       return { saved: true, on };
     },

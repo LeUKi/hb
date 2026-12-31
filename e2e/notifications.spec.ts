@@ -6,6 +6,7 @@ import {
   NOTICE_CATEGORIES,
   type NoticeCategory,
   type NoticeSettingsView,
+  type ReminderInput,
   type RemindersView,
   type SquareWatchView,
   type UpdateMiniSettingsInput,
@@ -706,10 +707,10 @@ test("打开的提醒：写着哪个红包、什么时候发；关掉后还在�
     }),
   );
   await page.route(
-    `**/api/activities/${activityId}/reminders/*`,
+    `**/api/activities/${activityId}/reminders`,
     async (route) => {
-      const key = new URL(route.request().url()).pathname.split("/").at(-1);
-      const body = route.request().postDataJSON() as { on: boolean };
+      const { keys, ...body } = route.request().postDataJSON() as ReminderInput;
+      const [key] = keys;
       sent.push({ key, ...body });
       if (fails || !key)
         return route.fulfill({

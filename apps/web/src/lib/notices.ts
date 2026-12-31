@@ -104,13 +104,18 @@ export const watchWords = {
           : "不预留也能接着玩，只是收不到私信。"
     }`,
   /**
-   * One of the reminders a 红包 offers them (docs/judge-hooks-design.md §5):
-   * `count` with it on beside those that are, `kept` set aside for them.
+   * Of the reminders a 红包 offers them (docs/judge-hooks-design.md §5), the
+   * one called `title` or, null, several: `count` with them on beside those
+   * that are, `kept` set aside for them.
    */
-  remind: (title: string, count: number, kept: number) =>
-    count > 1
-      ? `打开“${title}”的提醒，到时间会私信你。连它一共 ${formatCount(count)} 条提醒，每条用 1 条微通知，已预留 ${formatCount(kept)} 条。`
-      : `打开“${title}”的提醒，到时间会私信你，用 1 条。`,
+  remind: (title: string | null, count: number, kept: number) => {
+    const each = `${formatCount(count)} 条提醒，每条用 1 条微通知${kept ? `，已预留 ${formatCount(kept)} 条` : ""}。`;
+    return title === null
+      ? `打开这些提醒，到时间会私信你。打开以后一共 ${each}`
+      : count > 1
+        ? `打开“${title}”的提醒，到时间会私信你。连它一共 ${each}`
+        : `打开“${title}”的提醒，到时间会私信你，用 1 条。`;
+  },
 };
 
 export const noticeKeys = {
@@ -119,8 +124,8 @@ export const noticeKeys = {
     ["notices", userId ?? "guest", "opening", activityId] as const,
   judge: (activityId: string, userId: string | null) =>
     ["notices", userId ?? "guest", "judge", activityId] as const,
-  reminder: (activityId: string, userId: string | null, key: string) =>
-    ["notices", userId ?? "guest", "reminder", activityId, key] as const,
+  reminder: (activityId: string, userId: string | null, keys: string[]) =>
+    ["notices", userId ?? "guest", "reminder", activityId, ...keys] as const,
   square: (userId: string | null) =>
     ["notices", userId ?? "guest", "square"] as const,
   admin: ["notices", "admin"] as const,
@@ -342,19 +347,19 @@ const remindersPath = (activityId: string) =>
 export const readReminders = async (activityId: string) =>
   (await get<RemindersView>(remindersPath(activityId))).reminders;
 
-/** Where they stand with turning one on, counted again as they add some. */
+/** Where they stand with turning these on, counted again as they add some. */
 export function useReminderNotices(
   activityId: string,
-  key: string,
+  keys: string[],
   enabled: boolean,
 ) {
   const { user } = useIdentity();
   const on = enabled && Boolean(user);
   const query = useQuery({
-    queryKey: noticeKeys.reminder(activityId, user?.id ?? null, key),
+    queryKey: noticeKeys.reminder(activityId, user?.id ?? null, keys),
     queryFn: ({ signal }) =>
       get<RemindersView>(
-        `${remindersPath(activityId)}?key=${encodeURIComponent(key)}`,
+        `${remindersPath(activityId)}?${new URLSearchParams(keys.map((key) => ["key", key]))}`,
         signal,
       ),
     enabled: on,
@@ -366,9 +371,10 @@ export function useReminderNotices(
 }
 
 /**
- * hb.remind() (docs/judge-hooks-design.md §5): a 附带网页 turns one of their
- * reminders on or off. On takes a 微通知 for it: with too few set aside, they
- * agree in JudgeNoticesDialog, or add the ones missing in the 小程序 first.
+ * hb.remind() (docs/judge-hooks-design.md §5): a 附带网页 turns one or some
+ * of their reminders on or off. On takes a 微通知 for each: with too few set
+ * aside, they agree in JudgeNoticesDialog once for all of them, or add the
+ * ones missing in the 小程序 first.
  */
 export function useRemindForPage() {
   const { user } = useIdentity();
@@ -377,18 +383,19 @@ export function useRemindForPage() {
   const store = useStore();
   return async (
     activityId: string,
-    key: string,
+    keys: string[],
     on: boolean,
   ): Promise<PageRemindResult> => {
     if (!user) return notReminded("login");
-    const path = `${remindersPath(activityId)}/${encodeURIComponent(key)}`;
     let failed = false;
     let last: { need: number; missing: number; usable: number } | null = null;
+    let title: string | null = null;
     try {
       for (;;) {
         let view: RemindersView | null = null;
         try {
-          view = await put<RemindersView>(path, {
+          view = await put<RemindersView>(remindersPath(activityId), {
+            keys,
             on,
             ...(last && { reserve: true }),
           });
@@ -412,16 +419,16 @@ export function useRemindForPage() {
         const kept: number = next?.reserved ?? need - (last?.missing ?? 1);
         const usable: number = next ? kept + next.fit : (last?.usable ?? need);
         last = { need, missing: need - kept, usable };
+        if (view && keys.length === 1)
+          title =
+            view.reminders.find((one) => one.key === keys[0])?.title ?? null;
         const agreed = await askJudgeNotices(store, {
           activityId,
           need,
           usable,
           missing: Math.max(0, need - usable),
           kept,
-          reminder: {
-            key,
-            title: view?.reminders.find((one) => one.key === key)?.title ?? key,
-          },
+          reminder: { keys, title },
           ...(failed && { error: watchWords.failed }),
         });
         failed = false;
@@ -461,10 +468,11 @@ export function useSetReminder() {
       key: string;
       on: boolean;
     }) => {
-      const view = await put<RemindersView>(
-        `${remindersPath(activityId)}/${encodeURIComponent(key)}`,
-        { on, ...(on && { reserve: true }) },
-      );
+      const view = await put<RemindersView>(remindersPath(activityId), {
+        keys: [key],
+        on,
+        ...(on && { reserve: true }),
+      });
       if (on && view.next) throw new Error("NOTICES_SHORT");
     },
     onSuccess: () => {

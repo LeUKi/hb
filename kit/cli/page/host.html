@@ -558,21 +558,22 @@
         return { reserved: true, notices };
       }
 
-      /** hb.remind(): one of their reminders on or off, asked as the site does. */
-      async function remindAsked(seat, key, on) {
+      /** hb.remind(): one or some of their reminders on or off, asked as the site does. */
+      async function remindAsked(seat, keys, on) {
         const not = (reason, more) => {
-          log(`${seat.who} 的网页${on ? "打开" : "关掉"}提醒 ${key}：网页拿到 ${reason}`);
+          log(`${seat.who} 的网页${on ? "打开" : "关掉"}提醒 ${keys.join("、")}：网页拿到 ${reason}`);
           return { saved: false, reason, ...more };
         };
         if (seat.who === config.guest) return not("login");
         if (seat.me?.pending == null) return not("not_joined");
         if (seat.pending || seat.el.querySelector(".dialog")) return not("busy");
-        const ask = { who: seat.who, key, on };
+        const ask = { who: seat.who, keys, on };
         let answer = await api("/api/remind", ask);
         if (answer.need) {
           const { need, kept, title } = answer;
+          const each = `${need} 条提醒，每条用 1 条微通知${kept ? `，已预留 ${kept} 条` : ""}。`;
           const agreed = await dialog(seat, `预留 ${need - kept} 条微通知`,
-            `打开“${title}”的提醒，到时间会私信你${need > 1 ? `。连它一共 ${need} 条提醒，每条用 1 条微通知，已预留 ${kept} 条。` : "，用 1 条。"}（模拟器里每个人都有够用的；网站上不够的在这里去小程序增加）`,
+            `${title === null ? `打开这些提醒，到时间会私信你。打开以后一共 ${each}` : need > 1 ? `打开“${title}”的提醒，到时间会私信你。连它一共 ${each}` : `打开“${title}”的提醒，到时间会私信你，用 1 条。`}（模拟器里每个人都有够用的；网站上不够的在这里去小程序增加）`,
             [["先不要", false], [`预留 ${need - kept} 条`, true, true]]);
           if (!agreed) return not("notices", { missing: need - kept });
           answer = await api("/api/remind", { ...ask, reserve: true });
@@ -732,8 +733,8 @@
         if (ask.type === "reminders")
           return reply({ value: who === config.guest ? [] : await api(`/api/reminders?who=${encodeURIComponent(who)}`) });
         if (ask.type === "remind") {
-          if (typeof ask.key !== "string" || typeof ask.on !== "boolean") return;
-          return reply({ value: await remindAsked(seat, ask.key, ask.on) });
+          if (!Array.isArray(ask.keys) || typeof ask.on !== "boolean") return;
+          return reply({ value: await remindAsked(seat, ask.keys, ask.on) });
         }
         if (ask.type === "login") {
           if (who !== config.guest) return reply({ value: { signedIn: true } });

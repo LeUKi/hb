@@ -7,6 +7,7 @@ import {
   PAGE_IDENTITY_NONCE,
   PAGE_SHARE_TEXT_MAX,
   type PublicActivity,
+  reminderKeysSchema,
 } from "@hb/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
@@ -244,7 +245,7 @@ type Ask =
   | { hb: 1; id: number; type: "share"; text?: string }
   | { hb: 1; id: number; type: "reserve"; count: number }
   | { hb: 1; id: number; type: "reminders" }
-  | { hb: 1; id: number; type: "remind"; key: string; on: boolean };
+  | { hb: 1; id: number; type: "remind"; keys: string[]; on: boolean };
 
 /** Not judged because the visitor closed what they were asked. */
 const CLOSED = new Set<PageSubmitReason>(["denied", "notices", "human_check"]);
@@ -301,8 +302,7 @@ function askOf(data: unknown): Ask | null {
     return ask as Ask;
   if (
     ask.type === "remind" &&
-    typeof ask.key === "string" &&
-    ask.key.length <= 64 &&
+    reminderKeysSchema.safeParse(ask.keys).success &&
     typeof ask.on === "boolean"
   )
     return ask as Ask;
@@ -628,7 +628,7 @@ export function usePageBridge(
         try {
           const value =
             ask.type === "remind"
-              ? await state.remindForPage(activityId, ask.key, ask.on)
+              ? await state.remindForPage(activityId, ask.keys, ask.on)
               : await state.reserveForPage(activityId, ask.count);
           if ("reason" in value && value.reason === "notices") no.hush();
           reply({ value });

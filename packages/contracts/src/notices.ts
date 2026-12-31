@@ -207,9 +207,9 @@ export type MyReminder = Pick<JudgeReminder, "key" | "at" | "title"> & {
 
 /**
  * GET /api/activities/:id/reminders: theirs still to come, soonest first; of
- * someone signed out or not playing there, none. With `?key=`, and as PUT
- * /api/activities/:id/reminders/:key is answered, where they stand with that
- * one: `need` 微通知 set aside in all to have it on beside those that are,
+ * someone signed out or not playing there, none. With `?key=`, once or more,
+ * and as PUT /api/activities/:id/reminders is answered, where they stand with
+ * those: `need` 微通知 set aside in all to have them on beside those that are,
  * `next` as JudgeNoticesView has it (`reserved` only those that do for them).
  */
 export type RemindersView = {
@@ -217,8 +217,18 @@ export type RemindersView = {
   need?: number;
   next?: NonNullable<JudgeNoticesView["next"]>;
 };
-/** `reserve`: set aside what is missing first, all of it or none. */
+/** The most reminders one person has in a 红包. */
+export const REMINDERS_MAX = 20;
+export const reminderKeysSchema = z
+  .array(z.string().min(1).max(64))
+  .min(1)
+  .max(REMINDERS_MAX);
+/**
+ * One or some of theirs, all on or all off; those gone meanwhile are left
+ * out. `reserve`: set aside what is missing first, all of it or none.
+ */
 export const reminderInputSchema = z.strictObject({
+  keys: reminderKeysSchema,
   on: z.boolean(),
   reserve: z.boolean().optional(),
 });
