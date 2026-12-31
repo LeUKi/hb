@@ -2,15 +2,15 @@
 // on Stage only. Without APP_ENV=staging and a STAGE_LOAD_TEST_KEY set on
 // that deployment every route here answers 404, as if absent; with them, a
 // request needs the key in X-Load-Test-Key. It makes only its own accounts
-// (external ids "loadtest:<run>:<n>"), signs them in, and puts 🐟 in their
+// (IS_LOAD_TEST_ACCOUNT; "lt-<run>-<n>" by name), signs them in, and puts 🐟 in their
 // 🐟额 the way an admin's 补加 does. Nothing here can reach anyone else.
 import { Hono } from "hono";
 import { hashSessionToken, SESSION_TTL_SECONDS } from "../auth/session";
 import { adjustBalance } from "../balance/ledger";
 import type { ApiContext } from "../env";
 import { randomToken } from "../security/crypto";
+import { IS_LOAD_TEST_ACCOUNT } from "./controls";
 
-const EXTERNAL_PREFIX = "loadtest:";
 const MAX_ACCOUNTS = 1000;
 
 /** Equal, without telling how much of it matched. */
@@ -61,6 +61,9 @@ export const stageLoadTestRoutes = new Hono<ApiContext>()
         { status: 400 },
       );
     const now = Date.now();
+    // 99, the moment in 13 digits, and the account's place in 4.
+    const externalId = (index: number) =>
+      `99${now}${String(index).padStart(4, "0")}`;
     const accounts: {
       id: string;
       username: string;
@@ -79,7 +82,7 @@ export const stageLoadTestRoutes = new Hono<ApiContext>()
           (id, provider, external_id, username, display_name, active, created_at, updated_at, last_login_at, trust_level, silenced, profile_seen_at)
           VALUES (?, 'linux_do', ?, ?, ?, 1, ?, ?, ?, 1, 0, ?)`).bind(
           id,
-          `${EXTERNAL_PREFIX}${run}:${index}`,
+          externalId(index),
           username,
           `压测 ${run} ${index}`,
           now,
@@ -125,7 +128,7 @@ export const stageLoadTestRoutes = new Hono<ApiContext>()
         { status: 400 },
       );
     const tested = await c.env.DB.prepare(
-      `SELECT COUNT(*) AS n FROM users WHERE id IN (?, ?) AND external_id LIKE '${EXTERNAL_PREFIX}%'`,
+      `SELECT COUNT(*) AS n FROM users WHERE id IN (?, ?) AND ${IS_LOAD_TEST_ACCOUNT}`,
     )
       .bind(body.actorId, body.userId)
       .first<number>("n");
@@ -154,9 +157,9 @@ export const stageLoadTestRoutes = new Hono<ApiContext>()
         { status: 400 },
       );
     const result = await c.env.DB.prepare(
-      "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE external_id LIKE ?)",
+      `DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE username GLOB ? AND ${IS_LOAD_TEST_ACCOUNT})`,
     )
-      .bind(`${EXTERNAL_PREFIX}${run}:%`)
+      .bind(`lt-${run}-*`)
       .run();
     return Response.json({ sessionsEnded: result.meta.changes });
   });

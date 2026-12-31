@@ -12,6 +12,7 @@ import { merchants, simulationControls } from "../db/schema";
 import type { ApiBindings } from "../env";
 import {
   allowsRealSending,
+  IS_LOAD_TEST_ACCOUNT,
   readPlatformControls,
   simulatesPayments,
 } from "../runtime/controls";
@@ -263,7 +264,7 @@ export async function createMerchant(
       // On Stage only the load test's own accounts (runtime/stage-load-test.ts).
       (env.APP_ENV === "staging" &&
         !(await env.DB.prepare(
-          "SELECT 1 FROM users WHERE id = ? AND external_id LIKE 'loadtest:%'",
+          `SELECT 1 FROM users WHERE id = ? AND ${IS_LOAD_TEST_ACCOUNT}`,
         )
           .bind(authorId)
           .first())))

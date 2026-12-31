@@ -5,7 +5,11 @@ import { createDb } from "../src/db/client";
 import { users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
 import { createMerchant } from "../src/payments/merchants";
-import { simulatesPayments } from "../src/runtime/controls";
+import { assertUint64Decimal } from "../src/payments/real-protocol";
+import {
+  IS_LOAD_TEST_ACCOUNT,
+  simulatesPayments,
+} from "../src/runtime/controls";
 
 const origin = "https://hb.example.com";
 const key = "stage-load-test-key-for-tests";
@@ -50,7 +54,7 @@ describe("Stage load-test accounts", () => {
         .status,
     ).toBe(404);
     const made = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM users WHERE external_id LIKE 'loadtest:absent:%'",
+      "SELECT COUNT(*) AS n FROM users WHERE username LIKE 'lt-absent-%'",
     ).first<number>("n");
     expect(made).toBe(0);
   });
@@ -60,6 +64,13 @@ describe("Stage load-test accounts", () => {
     expect(response.status).toBe(200);
     const { accounts } = (await response.json()) as { accounts: Account[] };
     expect(accounts).toHaveLength(3);
+    // Numbers, as LINUX DO's are: a 限时开奖 signs up no one without one.
+    const { results: made } = await env.DB.prepare(
+      `SELECT external_id AS id FROM users WHERE username LIKE 'lt-unit-%' AND ${IS_LOAD_TEST_ACCOUNT}`,
+    ).all<{ id: string }>();
+    expect(made).toHaveLength(3);
+    for (const { id } of made)
+      expect(() => assertUint64Decimal(id)).not.toThrow();
     const [author, other] = accounts as [Account, Account, Account];
     const session = await app.request(
       `${origin}/api/session`,
@@ -148,10 +159,11 @@ describe("Stage's simulated merchants", () => {
       clientId: `sim_${crypto.randomUUID().replaceAll("-", "")}`,
       secret: "simulated-only",
     });
-    await expect(
-      createMerchant(simulated, await person("123456"), input()),
-    ).rejects.toMatchObject({ code: "SIMULATION_NOT_AVAILABLE" });
-    const tester = await person("loadtest:unit:merchant");
+    for (const real of ["123456", "loadtest:unit:0", "99x7987000000000001"])
+      await expect(
+        createMerchant(simulated, await person(real), input()),
+      ).rejects.toMatchObject({ code: "SIMULATION_NOT_AVAILABLE" });
+    const tester = await person("9917987000000000001");
     expect((await createMerchant(simulated, tester, input())).mode).toBe(
       "simulation",
     );

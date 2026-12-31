@@ -66,6 +66,13 @@ export function stageBalanceHongbao(
 }
 
 /**
+ * SQL: an account the load test made (runtime/stage-load-test.ts), by its
+ * external id: 19 digits from 99, a number as every sign-up of a 限时开奖
+ * needs, and far past any LINUX DO account's.
+ */
+export const IS_LOAD_TEST_ACCOUNT = `(length(external_id)=19 AND external_id GLOB '99*' AND external_id NOT GLOB '*[^0-9]*')`;
+
+/**
  * Whether a new 限时开奖 of this funding opens here. Stage keeps
  * LDC_TIMED_DRAW_ENABLED "false" (scripts/lib/environments.ts holds it to
  * that); its 🐟额 ones open all the same, like its other 🐟额红包, for the
