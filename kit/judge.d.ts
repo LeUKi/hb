@@ -817,7 +817,7 @@ export interface BackendEventInput extends PlayersInput {
 export interface EndInput extends PlayersInput {
   /** "deadline" 到了截止时间；"sender" 红包作者提前结束 */
   reason: "deadline" | "sender";
-  /** 结束以前收下了、没来得及执行的后端事件 */
+  /** 结束以前收下了、没来得及执行的 onBackendEvent 事件；users 的推送不在里面 */
   events: BackendEvent[];
   /** 还能不能返回 retryAfter：从第一次执行算起 3 分钟以内是 true */
   canRetry: boolean;

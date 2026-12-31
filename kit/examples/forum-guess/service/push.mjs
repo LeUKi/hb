@@ -125,7 +125,8 @@ export function hongbaoPush({ keys, backend, site, log = () => {} }) {
 
   /**
    * 推送一个事件，等到有结果再返回：answer.status 是 "done" 执行了、"failed" 判定器报错
-   * （已回滚，别自动重发，改好以后换一个编号）、"stopped" 红包先结束了。
+   * （别自动重发，改好以后换一个编号；写 users 的，前面做完的已经算数，只重发没做成的）、
+   * "stopped" 红包先结束了。
    * event 是 { id, users: [{ id, input }] }，或者 { id, type, data }。
    * 先把 event 存好再调用：中途重启，用同一个编号、同样的内容再调用一次，不会执行两次。
    */

@@ -81,14 +81,22 @@ async function push() {
   try {
     const answer = await deliver(HONGBAO, event);
     if (event.type === "closed") data.ended = true;
+    // 红包结束以前没轮到的放回去，判定器来问还有哪些时给它（/api/late）。
+    const left = new Set();
+    for (const { index, result } of answer.results ?? [])
+      if (result === "skipped") left.add(index);
+    data.replies.unshift(
+      ...(event.users ?? []).filter((_, index) => left.has(index)),
+    );
     // 每条回复的结果，回给本人。
-    for (const { id, result, message } of answer.results ?? [])
-      say(
-        id,
-        result === "not_joined" ? "先去红包页点「开」参加，再来猜" : message,
-      );
+    for (const { index, id, result, message } of answer.results ?? [])
+      if (!left.has(index))
+        say(
+          id,
+          result === "not_joined" ? "先去红包页点「开」参加，再来猜" : message,
+        );
     if (answer.status === "failed")
-      console.log(`判定器报错：${answer.error}。改好以前不要再推送`);
+      console.log(`${answer.message}${answer.error ?? ""}`);
   } catch (error) {
     if (!(error instanceof PushRefused)) throw error;
     console.log(`红包站没收：${error.message}（${error.code}）`);
