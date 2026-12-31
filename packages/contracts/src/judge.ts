@@ -704,7 +704,8 @@ export const judgeTrySchema = z.strictObject({
 export type JudgeTryInput = z.infer<typeof judgeTrySchema>;
 export type JudgeTry =
   | { ok: true; amount: number; message?: string }
-  | { ok: false; message?: string }
+  /** `refused`: onUserJoin let them not take part, and why (新写法). */
+  | { ok: false; refused?: true; message?: string }
   /**
    * Protocol 5 (docs/multi-prize-design.md §4.1): what it added for the
    * one trying (as moved, in 分) and whether it settled them.

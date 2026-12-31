@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOURCE_HEADER } from "../src/activities/claim-service";
 import { createActivity, getPublicActivity } from "../src/activities/service";
 import { app } from "../src/app";
+import { tryMyJudge } from "../src/judge/judges";
 import { judgeData } from "../src/judge/storage";
 import { runWake } from "../src/judge/wake";
 import { decryptString } from "../src/security/crypto";
@@ -1239,5 +1240,59 @@ describe("定时", () => {
     expect((await submit(id, user, "add 5")).status).toBe(200);
     expect(await runs(id)).toHaveLength(1);
     expect(await timers(id)).toHaveLength(1);
+  });
+});
+
+describe("试一试", () => {
+  const hongbao = { title: "试", total: 100, quantity: 1, minEach: 1 };
+  const tries = async (
+    parts: Parameters<typeof game>[0],
+    input: string,
+    more: Partial<typeof hongbao> = {},
+  ) => {
+    const { body } = await check(author, game(parts), TESTS, { name: "钩子" });
+    expect(body.check).toMatchObject({ passed: true });
+    return tryMyJudge(
+      bindings,
+      author.id,
+      String(body.check.judge?.id),
+      Number(body.check.judge?.version),
+      { params: {}, hongbao: { ...hongbao, ...more }, input },
+    );
+  };
+
+  it("opens it, joins it and submits once, as a made-up person", async () => {
+    expect(await tries({}, "add 30")).toEqual({
+      judged: true,
+      added: 30,
+      settled: false,
+      message: "加了",
+    });
+    expect(await tries({}, "add 200")).toMatchObject({
+      added: 100,
+      settled: true,
+    });
+    expect(await tries({}, "end")).toEqual({
+      judged: true,
+      added: 0,
+      settled: true,
+      message: "进来了",
+    });
+  });
+
+  it("says what refused it, and what failed", async () => {
+    expect(await tries({ join: "return { refuse: '人满了' };" }, "x")).toEqual({
+      ok: false,
+      refused: true,
+      message: "人满了",
+    });
+    expect(await tries({}, "boom")).toEqual({
+      failure: "error",
+      detail: expect.stringContaining("炸了"),
+    });
+    expect(await tries({ open: "return { timer: '明天' };" }, "x")).toEqual({
+      failure: "error",
+      detail: expect.stringContaining("onHongbaoOpen"),
+    });
   });
 });

@@ -27,7 +27,11 @@ function verdictLine(
   unit: AmountUnit,
 ) {
   if (!("judged" in outcome))
-    return outcome.ok ? `会发 ${amountText(outcome.amount, unit)}` : "不发";
+    return outcome.ok
+      ? `会发 ${amountText(outcome.amount, unit)}`
+      : outcome.refused
+        ? "不让参加"
+        : "不发";
   if (outcome.added === 0)
     return outcome.settled ? "结算，没有领到" : "金额没变";
   return `+${shownAmount(outcome.added, unit).text} · ${outcome.settled ? "结算" : "待结算"} ${amountText(outcome.added, unit)}`;

@@ -50,6 +50,7 @@ import {
 } from "../points/judge";
 import { decryptString, encryptString } from "../security/crypto";
 import { checkJudge, RUNS_PER_DAY, runsToday } from "./check";
+import { tryHooks } from "./hook-try";
 import {
   askedTwice,
   checkParamsInJudge,
@@ -848,6 +849,21 @@ export async function tryMyJudge(
     fresh: 0,
   };
   const params = run.read.values;
+  if (run.declarations?.hooks)
+    return tryHooks(env, sandbox, {
+      names: run.declarations.hooks.names,
+      network: listOf(run.row.network),
+      declared: run.declarations.params ?? [],
+      params,
+      hongbao: {
+        ...triedHongbao(input.hongbao),
+        ...triedOpening(input.hongbao, now),
+      },
+      unit,
+      secret,
+      input: input.input,
+      now,
+    });
   // Opened as the form has it and tried at once; without setup(), an hour ago.
   const opens = run.declarations?.setup === true;
   const hongbao = {
