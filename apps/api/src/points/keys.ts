@@ -5,6 +5,7 @@
 
 import { type LdcActivityInput, ldcTotalMinor } from "@hb/contracts";
 import type { ApiBindings } from "../env";
+import { endWaitsSql } from "../judge/ending";
 import { decryptString, encryptString } from "../security/crypto";
 import { type IssuerCallOptions, issuerBalance } from "./issuer";
 import { maskKey } from "./protocol";
@@ -357,7 +358,7 @@ export type Committed = {
    * The part of it that may be out of 额度 already, or come to less: a send
    * not answered yet, a payout waiting for its 重新发送, the prizes of a
    * 限时开奖 closed but not drawn, and what nobody has claimed of one past
-   * its deadline whose end is not written down yet.
+   * its deadline whose end is not written down yet, or waits to run.
    */
   unsure: number;
 };
@@ -377,6 +378,8 @@ export type Committed = {
  *   2026-11-21). So until its end is written down, up to 5 minutes past its
  *   deadline (activities/lifecycle.ts): a 到点执行 begun before it may still
  *   give the rest away.
+ * - Over but for onHongbaoEnd (judge/ending.ts): as an open one, which may
+ *   still give all of its pool away.
  * - Ended: the payouts not done, the pending its code has not settled, and
  *   the pool of a 限时开奖 with sign-ups not drawn yet.
  * - Stopped (额度不够, its key or its system gone): only what is being sent
@@ -396,17 +399,19 @@ export async function committedElsewhere(
     AND (a.points_stop_reason IS NULL OR p.status='sending')`;
   const undrawn = `a.ended_at IS NOT NULL AND a.points_stop_reason IS NULL
     AND a.registered_count>0 AND COALESCE(a.draw_state,'') IN ('waiting','settling')`;
+  const waits = `EXISTS(SELECT 1 FROM activity_code w WHERE w.activity_id=a.id AND ${endWaitsSql("a", "w", "?4")})`;
+  const open = `(a.ended_at IS NULL OR ${waits})`;
   const rows = await env.DB.prepare(
-    `SELECT a.ended_at IS NULL AS open, a.ended_at IS NULL AND a.deadline<=?4 AS overdue,
+    `SELECT ${open} AS open, (a.ended_at IS NULL AND a.deadline<=?4) OR ${waits} AS overdue,
        ${undrawn} AS undrawn,
-       CASE WHEN a.ended_at IS NULL OR (${undrawn}) THEN a.config END AS config,
+       CASE WHEN ${open} OR (${undrawn}) THEN a.config END AS config,
        COALESCE((SELECT SUM(p.amount_minor) FROM points_payments p WHERE ${mayTake}),0) AS waiting,
        COALESCE((SELECT SUM(p.amount_minor) FROM points_payments p WHERE ${mayTake}
          AND (p.status<>'pending' OR p.query_first=1)),0) AS unanswered,
-       CASE WHEN a.ended_at IS NULL THEN
+       CASE WHEN ${open} THEN
          COALESCE((SELECT SUM(p.amount_minor) FROM points_payments p WHERE p.activity_id=a.id),0)
          ELSE 0 END AS made,
-       CASE WHEN a.ended_at IS NULL THEN
+       CASE WHEN ${open} THEN
          COALESCE((SELECT SUM(r.amount_minor) FROM claims c
            JOIN reward_inventory r ON r.id=c.inventory_id AND r.activity_id=c.activity_id
            WHERE c.activity_id=a.id AND c.user_id=a.author_id),0)

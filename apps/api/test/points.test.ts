@@ -33,6 +33,7 @@ import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
 import { settleEnded } from "../src/judge/ledger";
+import { runWake } from "../src/judge/wake";
 import {
   adminOverview,
   failingDay,
@@ -2284,7 +2285,12 @@ describe("结束了、还没发完的也占着额度 (§5, 2026-12-30)", () => {
     const [sql, ...others] = await preparing(() => owed());
     expect(others).toEqual([]);
     const plan = await planOf(sql, sender.id, systemId, "", Date.now());
-    expect(plan.filter((step) => step.startsWith("SCAN"))).toEqual([]);
+    // The names of a 红包's own hooks are a list within its row.
+    expect(
+      plan.filter(
+        (step) => step.startsWith("SCAN") && !step.includes("json_each"),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -3637,9 +3643,9 @@ export function judge(s, tools) {
     return sender;
   }
 
-  function input(code: string, judgeId: string): ActivityInput {
+  function input(code: string, judgeId: string, tests = TESTS): ActivityInput {
     return {
-      ...coded({ totalAmount: "10" }, { code, tests: TESTS, judgeId }),
+      ...coded({ totalAmount: "10" }, { code, tests, judgeId }),
       funding: "points",
       merchantId: "",
       pointsSystemId: systemId,
@@ -3647,13 +3653,18 @@ export function judge(s, tools) {
   }
 
   /** One of theirs opened, for `totalAmount`. */
-  async function openedGame(from: { id: string }, totalAmount: string) {
+  async function openedGame(
+    from: { id: string },
+    totalAmount: string,
+    code = GAME,
+    tests = TESTS,
+  ) {
     const deployed = (
-      await check(from as never, GAME, TESTS, {
+      await check(from as never, code, tests, {
         name: `游戏${crypto.randomUUID().slice(0, 6)}`,
       })
     ).body.check;
-    const activity = input(GAME, deployed.judge?.id ?? "");
+    const activity = input(code, deployed.judge?.id ?? "", tests);
     if (activity.rewardType !== "ldc" || activity.money.mode !== "code")
       throw new Error("Not a 代码判定红包");
     const saved = await createActivity(bindings, from.id, {
@@ -3763,6 +3774,64 @@ export function judge(s, tools) {
       "余额不够：可用 40 星星，这个红包要 100 星星",
     );
   }, 60_000);
+
+  it("holds what onHongbaoEnd may still give until it has run", async () => {
+    await online();
+    const sender = await codedSender();
+    await judgeSettings({ enabled: 1, hooks_level: 3 });
+    const game = await openedGame(
+      sender,
+      "60",
+      `export const meta = { name: "星星大奖", points: true };
+export function onUserSubmit({ player }) { return { players: [{ id: player.id, add: 1 }] }; }
+export function onHongbaoEnd({ players }) {
+  return { players: players.map(({ id }) => ({ id, add: 24 })) };
+}`,
+      JSON.stringify({
+        tests: [
+          {
+            name: "结束",
+            hook: "onHongbaoEnd",
+            players: { 小明: {} },
+            expect: {},
+          },
+        ],
+      }),
+    );
+    const winners = [await actor(), await actor()];
+    for (const { id, externalId, username } of winners) {
+      issuer.open(externalId, username, 0);
+      await claimActivity(bindings, game.id, id, {
+        submissionId: crypto.randomUUID(),
+        participationMode: "code",
+        input: "来了",
+      });
+    }
+    expect(await owed(sender.id)).toEqual({ total: 6000, unsure: 0 });
+    await over(game.id);
+    // Sure of what they have, not of what it will give.
+    expect(await owed(sender.id)).toEqual({ total: 6000, unsure: 5800 });
+    const next = await createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount: "100", count: 2 }),
+    });
+    await expect(
+      openActivity(bindings, next.id, sender.id, next.version),
+    ).rejects.toThrow("余额不够");
+    // It has run: what it gave each, beside the 1 they had, is what is owed.
+    await vi.waitFor(async () => {
+      await runWake(bindings, game.id);
+      expect(await owed(sender.id)).toEqual({ total: 5000, unsure: 0 });
+    });
+    for (const { id } of await payouts(game.id))
+      expect(await run(id)).toBe("confirmed");
+    expect(
+      winners.map(
+        ({ externalId }) => issuer.accounts.get(externalId)?.available,
+      ),
+    ).toEqual([2500, 2500]);
+    expect(await owed(sender.id)).toEqual({ total: 0, unsure: 0 });
+  });
 
   it("wakes them once the last is settled, however many calls that takes, a hundred a message", async () => {
     await online();
