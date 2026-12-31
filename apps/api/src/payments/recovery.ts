@@ -580,14 +580,14 @@ async function asideSteps(
   merchant: MerchantRow,
   now: number,
   by = Number.MAX_SAFE_INTEGER,
-): Promise<{ task: PaymentTaskRow; due: number }[]> {
+): Promise<{ task: PaymentTaskRow; operation: Operation; due: number }[]> {
   const rows = await env.DB.prepare(
     `SELECT p.id FROM ${asidePayments("p")} WHERE p.merchant_id=?1 AND ${asideSql("p")} AND p.id IS NOT ?2
       AND (COALESCE(p.next_query_at,p.next_run_at)<=?3 OR (p.next_action='send' AND p.next_send_at<=?3))`,
   )
     .bind(merchant.id, merchant.activeTaskId, by)
     .all<{ id: string }>();
-  const steps: { task: PaymentTaskRow; due: number }[] = [];
+  const steps: Awaited<ReturnType<typeof asideSteps>> = [];
   for (const { id } of rows.results) {
     const task = await loadTask(env, id);
     const next =
@@ -603,9 +603,33 @@ async function asideSteps(
       (next.operation === "send" ||
         (await realQueryDecision(env, task)).allowed)
     )
-      steps.push({ task, due: next.due });
+      steps.push({ task, ...next });
   }
   return steps.sort((a, b) => a.due - b.due);
+}
+
+/**
+ * The one standing aside to change places with the payment that holds the
+ * line, which could stand aside itself but that as many do as may: the first
+ * due to go out again. Neither would ever see its turn else: those aside are
+ * not sent while the line is held, and the one that holds it may never be.
+ */
+async function toChangePlaces(
+  env: ApiBindings,
+  merchant: MerchantRow,
+  now: number,
+) {
+  if (await roomAside(env, merchant.id)) return null;
+  const steps = await asideSteps(
+    env,
+    { ...merchant, activeTaskId: null },
+    now,
+    now,
+  );
+  return (
+    steps.find(({ operation, due }) => operation === "send" && due <= now)
+      ?.task ?? null
+  );
 }
 
 /**
@@ -988,6 +1012,10 @@ async function beginAttempt(
   }
 }
 
+/** SQL: `what` of payment `b` (its id bound), back from aside; else null. */
+const backInLine = (what: string) =>
+  `(SELECT ${what} FROM payment_tasks b WHERE b.id=? AND b.status='reconciling' AND b.set_aside_at IS NULL)`;
+
 async function finishAttempt(
   env: ApiBindings,
   merchant: MerchantRow,
@@ -1312,12 +1340,23 @@ async function finishAttempt(
                 : null,
           now,
         )));
+  const back =
+    aside && !beside ? await toChangePlaces(env, merchant, now) : null;
   const rejectedCredentials =
     (result.kind === "waiting" && result.reason === "credentials") ||
     (result.kind === "unknown" &&
       result.reason === "credentials" &&
       result.httpStatus !== undefined);
   const saved = await env.DB.batch([
+    // First, which makes the room this one then takes (setAsideSql).
+    ...(back
+      ? [
+          env.DB.prepare(
+            `UPDATE payment_tasks SET set_aside_at=NULL,updated_at=? WHERE id=? AND recovery_version=? AND status='reconciling' AND set_aside_at IS NOT NULL
+              AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=?)`,
+          ).bind(now, back.id, back.recoveryVersion, merchant.id, token),
+        ]
+      : []),
     env.DB.prepare(`UPDATE payment_tasks SET amount_minor=CASE WHEN recovery_version=? THEN amount_minor ELSE NULL END,status=?,reason=?,unknown_outcome=?,external_order_id=?,send_acknowledged_at=?,order_observed_at=?,order_evidence=?,send_block_reason=?,next_action=?,next_send_at=?,next_query_at=?,query_retry_after_at=?,send_backoff_count=?,query_backoff_count=?,queried_send_count=?,queried_recovery_version=?,next_run_at=?,set_aside_at=${setAsideSql},updated_at=?,confirmed_at=?
       WHERE id=? AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=?)`).bind(
       task.recoveryVersion + 1,
@@ -1396,12 +1435,14 @@ async function finishAttempt(
           ...(retain && !aside ? [reason || "unknown", task.id, now] : []),
         )
       : env.DB.prepare(
-          `UPDATE merchants SET active_task_id=CASE WHEN ${standsAsideSql} THEN NULL ELSE ? END,lease_token=NULL,lease_until=NULL,
-            paused_reason=CASE WHEN ${standsAsideSql} THEN NULL ELSE ? END,updated_at=? WHERE id=? AND lease_token=?`,
+          `UPDATE merchants SET active_task_id=CASE WHEN ${standsAsideSql} THEN ${backInLine("b.id")} ELSE ? END,lease_token=NULL,lease_until=NULL,
+            paused_reason=CASE WHEN ${standsAsideSql} THEN ${backInLine("COALESCE(b.reason,'unknown')")} ELSE ? END,updated_at=? WHERE id=? AND lease_token=?`,
         ).bind(
           task.id,
+          back?.id ?? null,
           retain ? task.id : null,
           task.id,
+          back?.id ?? null,
           retain ? reason || "unknown" : null,
           now,
           merchant.id,
@@ -1412,14 +1453,15 @@ async function finishAttempt(
       ? withdrawalSettlementStatements(env, task.id, now)
       : []),
   ]);
+  const written = saved[back ? 1 : 0]?.meta.changes;
   // 转入🐟额's, in a batch of its own (convert.ts).
   if (
-    saved[0]?.meta.changes &&
+    written &&
     task.conversionId &&
     (status === "confirmed" || status === "failed")
   )
     await settleConversionQuietly(env, task.id);
-  if (saved[0]?.meta.changes)
+  if (written)
     console.info(
       JSON.stringify({
         event: "ldc_payment_attempt",

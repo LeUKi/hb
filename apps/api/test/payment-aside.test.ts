@@ -609,6 +609,51 @@ describe("让到一边", () => {
     expect(await standsAside(f.tasks[3])).toBe(true);
   });
 
+  it("has the fourth change places with one due to go out again, as it never may itself", async () => {
+    const f = await fixture(6);
+    const credit = fakeCredit();
+    const [fourth, ...behind] = f.numbers.slice(3);
+    let well = false;
+    credit.send((no) =>
+      no === fourth
+        ? "forbidden"
+        : well || behind.includes(no)
+          ? "ok"
+          : "words",
+    );
+    await until(f, credit, () => credit.sends().includes(fourth ?? ""));
+    for (const id of f.tasks.slice(0, 3))
+      expect(await standsAside(id)).toBe(true);
+    // From here on all but the fourth would go through.
+    well = true;
+    const from = now;
+    const unknown = async () =>
+      (await Promise.all(f.tasks.map(row))).filter(
+        (task) => task.status === "reconciling" && task.setAsideAt === null,
+      ).length;
+    await until(
+      f,
+      credit,
+      async () => {
+        expect(
+          (await Promise.all(f.tasks.map(standsAside))).filter(Boolean).length,
+        ).toBeLessThanOrEqual(ASIDE_MAX);
+        expect(await unknown()).toBeLessThanOrEqual(1);
+        return credit.paid.length === 5;
+      },
+      200,
+    );
+    expect(now - from).toBeLessThan(HOUR);
+    expect(credit.paid).not.toContain(fourth);
+    expect(await standsAside(f.tasks[3])).toBe(true);
+    // Nothing holds the line once the last of them is through.
+    await until(
+      f,
+      credit,
+      async () => (await merchant(f)).activeTaskId === null,
+    );
+  });
+
   it("lets the fourth stand aside within minutes of there being room, though it goes again only in half an hour", async () => {
     const f = await fixture(5);
     const credit = fakeCredit();
