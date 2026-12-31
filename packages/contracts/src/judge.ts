@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type {
   HongbaoRules,
+  HookName,
   Json,
   Meta,
   ParamDeclaration,
@@ -15,6 +16,7 @@ import type { PublicUserProfile } from "./profile";
 /** 协议第三版 (docs/judge-square-design.md §3, §4), as kit/judge.d.ts has them. */
 export type {
   HongbaoRules as JudgeHongbaoRules,
+  HookName as JudgeHookName,
   Meta as JudgeMeta,
   ParamDeclaration as JudgeParam,
   ParamProblem as JudgeParamProblem,
@@ -52,6 +54,18 @@ export const judgeNetworkSchema = z
  */
 export type JudgeForm = { page: string; plain: boolean };
 
+/**
+ * What a judge.js written with hooks exports of them
+ * (docs/judge-hooks-design.md §3): their names; the site that may push to
+ * it, a `{ param }` an 地址参数 its sender fills in; and for each entry of
+ * its `network` the hooks that may ask it, null for all.
+ */
+export type JudgeHooks = {
+  names: HookName[];
+  backend: string | { param: string } | null;
+  only: (HookName[] | null)[];
+};
+
 /** What a v3 judge.js exports besides judge, as its deploy read it. */
 export type JudgeDeclarations = {
   meta: Meta | null;
@@ -70,6 +84,8 @@ export type JudgeDeclarations = {
   wake?: boolean;
   /** Null for none; absent before it was read, the same. */
   form?: JudgeForm | null;
+  /** Written with hooks; absent when written with judge(), wake() and setup(). */
+  hooks?: JudgeHooks;
 };
 
 /**
@@ -364,6 +380,17 @@ export type JudgeTestOutcome = {
     view?: unknown;
     announce?: string;
     end?: true;
+    /**
+     * A hook's (docs/judge-hooks-design.md §4): the person's part, by name
+     * everyone else's, and what else it answered, as kit/judge.d.ts has it.
+     */
+    player?: unknown;
+    people?: unknown;
+    timer?: string;
+    notices?: number;
+    reveal?: unknown;
+    refuse?: string;
+    retryAfter?: number;
   };
   ms?: number;
 };
@@ -1113,11 +1140,19 @@ export const judgeSettingsSchema = z.strictObject({
   dailyDeployLimit: z.number().int().min(1).max(1000),
   dailyDeployLimitPlus: z.number().int().min(1).max(1000),
   monthlyLimit: z.number().int().min(1).max(1_000_000),
+  /**
+   * 新写法 (docs/judge-hooks-design.md §9), who may use judge.js written
+   * with hooks: 0 nobody, 1 the 站长, 2 the 站长 deploys them and everyone
+   * opens 红包 with them, 3 everyone.
+   */
+  hooksLevel: z.number().int().min(0).max(3),
 });
 export type JudgeSettingsInput = z.infer<typeof judgeSettingsSchema>;
 
 export const updateJudgeSettingsSchema = judgeSettingsSchema.extend({
   expectedVersion: z.number().int().positive(),
+  /** A page from before it had one leaves it as it is. */
+  hooksLevel: judgeSettingsSchema.shape.hooksLevel.optional(),
 });
 export type UpdateJudgeSettingsInput = z.infer<
   typeof updateJudgeSettingsSchema

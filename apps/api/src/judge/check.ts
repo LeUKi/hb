@@ -11,28 +11,43 @@ import {
   type JudgeCheck,
   type JudgeCheckInput,
   type JudgeDeclarations,
+  type JudgeHooks,
   type JudgeNetworkEntry,
   type JudgeSettings,
   type JudgeTestOutcome,
 } from "@hb/contracts";
-import type { FetchAnswer } from "../../../../kit/judge";
+import type { FetchAnswer, TestCase } from "../../../../kit/judge";
 import {
   addressReminders,
   checkSource,
+  HOOKS,
+  type HookSandbox,
+  type HookTest,
+  hookReminders,
+  hookTestProblems,
   keyLikeParams,
   keyNetworkProblems,
+  mixedStyles,
+  namesHooks,
   namesWakeAt,
   networkParamProblems,
   type RunCheck,
+  type RunHookCheck,
   type RunSetup,
   type RunWake,
   readCheckAnswer,
   readDeclarations,
+  readHookDeclarations,
+  readHookTests,
   readNetwork,
   readSetup,
   readTests,
+  resolveHookNetwork,
   resolveNetwork,
+  runHookTest,
   runTest,
+  styleOf,
+  type TestRun,
 } from "../../../../kit/runtime/index.mjs";
 import { ActivityError } from "../activities/errors";
 import { databaseNow } from "../activities/lifecycle";
@@ -43,6 +58,7 @@ import {
   type AskOutcome,
   checkParamsInJudge,
   describeJudge,
+  hookInJudge,
   JUDGE_PROTOCOL,
   runJudge,
   type SandboxOutcome,
@@ -50,7 +66,7 @@ import {
   wakeInJudge,
   warmJudge,
 } from "./sandbox";
-import { readJudgeSettings } from "./settings";
+import { mayDeployHooks, readJudgeSettings } from "./settings";
 import { textDigest } from "./storage";
 import { overMonthlyLimit, usageStatement } from "./usage";
 
@@ -70,6 +86,17 @@ const WAKE_SLOW_MS = 200;
  */
 const RUN_LEASE_MS = 8 * 60_000;
 
+/** A text param that looks like a 密钥 (docs/judge-key-design.md §0). */
+const keyLikeReminder = (key: string) =>
+  `params（${key}）像是密钥：放密钥用 type: "key"，判定器代码读不到，也不会公开`;
+
+/** Whether this hook may ask any entry of `network`. */
+const resolves = (
+  network: JudgeNetworkEntry[] | null,
+  only: JudgeHooks["only"],
+  hook: JudgeHooks["names"][number],
+) => (network ?? []).some((_, index) => only[index]?.includes(hook) ?? true);
+
 /**
  * 代码判定红包 for anyone signed in while its switch is on (§1, 2026-10-28):
  * 🐟额 PLUS and the 站长 only deploy (§5 次数) and open (§1, 2026-11-07)
@@ -88,6 +115,8 @@ export async function codeHongbaoAccess(env: ApiBindings, userId: string) {
     openLimit: access.allowed
       ? settings.dailyOpenLimitPlus
       : settings.dailyOpenLimit,
+    /** The 站长. */
+    owner: access.owner,
     settings,
   };
 }
@@ -261,10 +290,16 @@ export async function checkJudge(
   userId: string,
   input: JudgeCheckInput,
 ): Promise<{ check: JudgeCheck; described: boolean }> {
-  const { settings, deployLimit } = await requireCodeHongbao(env, userId);
+  const { settings, deployLimit, owner } = await requireCodeHongbao(
+    env,
+    userId,
+  );
   const lease = await leaseRun(env, userId);
   try {
-    return await runChecks(env, userId, input, settings, deployLimit);
+    return await runChecks(env, userId, input, settings, {
+      deployLimit,
+      hooks: mayDeployHooks(settings, owner),
+    });
   } finally {
     // One left behind runs out by itself.
     await env.DB.prepare(
@@ -281,8 +316,15 @@ async function runChecks(
   userId: string,
   input: JudgeCheckInput,
   settings: JudgeSettings,
-  /** This person's a day: PLUS's or everyone's (§5 次数). */
-  deployLimit: number,
+  {
+    deployLimit,
+    hooks: mayHook,
+  }: {
+    /** This person's a day: PLUS's or everyone's (§5 次数). */
+    deployLimit: number;
+    /** They may deploy judge.js written with hooks (docs/judge-hooks-design.md §9). */
+    hooks: boolean;
+  },
 ): Promise<{ check: JudgeCheck; described: boolean }> {
   const [fingerprint, testsDigest] = await Promise.all([
     textDigest(input.code),
@@ -307,13 +349,22 @@ async function runChecks(
       `今天的 ${deployLimit} 次部署用完了，明天再来。`,
     );
   const problems = checkSource(input.code);
-  const read = readTests(input.tests, { protocol: JUDGE_PROTOCOL });
-  const testsProblem = "problem" in read ? read.problem : undefined;
+  // One that names a hook may be written with them: what it exports says,
+  // and with that how its tests are read.
+  let hooked = namesHooks(input.code);
+  let oldTests: TestCase[] = [];
+  let hookTests: HookTest[] = [];
+  let testsProblem: string | undefined;
+  const readOldTests = () => {
+    const read = readTests(input.tests, { protocol: JUDGE_PROTOCOL });
+    if ("problem" in read) testsProblem = read.problem;
+    else oldTests = read.tests;
+  };
+  if (!hooked) readOldTests();
   // 每月上限 (§7) holds whatever would make another 份 today.
   if (
     problems.length === 0 &&
-    "tests" in read &&
-    read.tests.length > 0 &&
+    (hooked || oldTests.length > 0) &&
     (await overMonthlyLimit(env, settings, fingerprint))
   )
     throw new ActivityError(
@@ -342,6 +393,8 @@ async function runChecks(
   let unavailable = false;
   let slowestMs: number | null = null;
   let slowestWakeMs = 0;
+  /** Which hook that was; null for wake(). */
+  let slowestRun: string | null = null;
   // What each sandbox used went through, from its first use, for its 用量
   // row.
   const sandboxes = new Map<
@@ -383,17 +436,40 @@ async function runChecks(
       userId,
       ...(fresh === 0 ? { checkId } : {}),
     }).run();
-    await warmJudge(env, { code: input.code, fingerprint, fresh });
+    await warmJudge(env, {
+      code: input.code,
+      fingerprint,
+      fresh,
+      hooks: hooked,
+    });
     return usage;
   };
-  if (problems.length === 0 && "tests" in read && read.tests.length > 0) {
+  if (problems.length === 0 && (hooked || oldTests.length > 0)) {
     await prepare(0);
-    const describe = () =>
-      describeJudge(env, { code: input.code, fingerprint, fresh: 0 });
+    const describe = async () => {
+      const judge = { code: input.code, fingerprint, fresh: 0, hooks: hooked };
+      const answer = await describeJudge(env, judge);
+      // No answer in time: once more, the sandbox up by now.
+      return "described" in answer && !answer.described
+        ? describeJudge(env, judge)
+        : answer;
+    };
     let describing = await describe();
-    // No answer in time: once more, the sandbox up by now.
-    if ("described" in describing && !describing.described)
-      describing = await describe();
+    // Its hooks only named, in a comment say: written with judge() after
+    // all, and run as those are.
+    if (
+      hooked &&
+      "described" in describing &&
+      describing.described &&
+      styleOf(describing.described) === "judge"
+    ) {
+      hooked = false;
+      readOldTests();
+      if (oldTests.length > 0) {
+        await warmJudge(env, { code: input.code, fingerprint, fresh: 0 });
+        describing = await describe();
+      }
+    }
     silent = "described" in describing && !describing.described;
     // Code that will not load says so before any test: a test's params
     // would otherwise be held to declarations it never made. One that
@@ -406,7 +482,53 @@ async function runChecks(
       else if (describing.failure === "unavailable") unavailable = true;
     }
     const described = "described" in describing ? describing.described : null;
-    if (described) {
+    if (described && hooked) {
+      said = true;
+      const {
+        problems: wrong,
+        network: list,
+        networkProblems: unread,
+        ...read
+      } = readHookDeclarations(described);
+      declarations = read;
+      network = list;
+      networkProblems.push(...unread);
+      if (network && !settings.networkEnabled)
+        networkProblems.push("代码判定暂时不能联网。");
+      if (read.hooks.backend !== null && !settings.networkEnabled)
+        declarationProblems.push("代码判定暂时不能联网，也不能写 backend。");
+      if (styleOf(described) === "mixed")
+        declarationProblems.push(mixedStyles(described));
+      else if (!mayHook)
+        declarationProblems.push(
+          `用 ${read.hooks.names.join("、")} 这种写法的判定器还没开放，现在只能用 judge() 写。`,
+        );
+      else declarationProblems.push(...wrong);
+      if (unread.length === 0)
+        declarationProblems.push(
+          ...networkParamProblems(read.params, network),
+          ...keyNetworkProblems(read.params, network),
+        );
+      // Which hooks it has says how they are read.
+      if (declarationProblems.length === 0) {
+        const written = readHookTests(input.tests, read.hooks.names);
+        if ("problem" in written) testsProblem = written.problem;
+        else hookTests = written.tests;
+        const online = resolves(network, read.hooks.only, "onHongbaoEnd");
+        if (!testsProblem) {
+          const [missing] = hookTestProblems(
+            hookTests,
+            read.hooks.names,
+            online,
+          );
+          testsProblem = missing;
+        }
+      }
+      reminders.push(
+        ...addressReminders(read, network),
+        ...keyLikeParams(read.params, network).map(keyLikeReminder),
+      );
+    } else if (described) {
       said = true;
       const unreadable = Array.isArray(described.unreadable)
         ? described.unreadable
@@ -434,10 +556,7 @@ async function runChecks(
         );
         reminders.push(...addressReminders(read, network));
         reminders.push(
-          ...keyLikeParams(read.params, network).map(
-            (key) =>
-              `params（${key}）像是密钥：放密钥用 type: "key"，判定器代码读不到，也不会公开`,
-          ),
+          ...keyLikeParams(read.params, network).map(keyLikeReminder),
         );
       }
     }
@@ -508,6 +627,36 @@ async function runChecks(
       }
       return outcome;
     };
+    /** One test's result on record; false when nothing after it can run. */
+    const keep = (
+      name: string,
+      result: Pick<
+        TestRun,
+        "failure" | "passed" | "problem" | "ms" | "unstable"
+      > & { actual?: JudgeTestOutcome["actual"] },
+    ) => {
+      const { failure } = result;
+      if (failure?.kind === "load" || failure?.kind === "no-judge") {
+        loadProblem =
+          failure.kind === "load"
+            ? `代码加载不了：${failure.detail}`
+            : failure.detail;
+        return false;
+      }
+      if (failure?.kind === "unavailable") {
+        unavailable = true;
+        return false;
+      }
+      tests.push({
+        name,
+        passed: result.passed,
+        ...(result.problem ? { problem: result.problem } : {}),
+        ...(result.actual ? { actual: result.actual } : {}),
+        ms: result.ms,
+      });
+      if (result.unstable) unstable.push(name);
+      return true;
+    };
     // check(params, hongbao), once for the same params and numbers.
     const checked = new Map<string, Awaited<ReturnType<RunCheck>>>();
     const check: RunCheck = async (params, hongbao) => {
@@ -559,8 +708,43 @@ async function runChecks(
         slowestWakeMs = Math.max(slowestWakeMs, Date.now() - started);
       return outcome;
     };
+    /** One hook of a test, in the sandbox in use. */
+    const hook: HookSandbox = async (name, hookInput, seeds, answers = []) => {
+      const { names, only } = declarations.hooks ?? { names: [], only: [] };
+      const list =
+        resolveHookNetwork(network, only, names, hookInput.params)?.[name] ??
+        null;
+      const started = Date.now();
+      const outcome = await ask((judge) =>
+        hookInJudge(
+          env,
+          {
+            ...judge,
+            network: {
+              mode: "mock",
+              list,
+              answers,
+              ...(list === null && network !== null ? { elsewhere: true } : {}),
+            },
+          },
+          { name, input: hookInput, seeds },
+          true,
+        ),
+      );
+      if (!("failure" in outcome && outcome.failure === "timeout")) {
+        const took = Date.now() - started;
+        if (HOOKS[name] === "submit")
+          slowestMs = Math.max(slowestMs ?? 0, took);
+        else if (took > slowestWakeMs) {
+          slowestWakeMs = took;
+          slowestRun = name;
+        }
+      }
+      return outcome;
+    };
     const wakeAtNamed = namesWakeAt(input.code);
-    for (const test of read.tests) {
+    let mostBytes = 0;
+    for (const test of hooked ? hookTests : oldTests) {
       if (loadProblem || unavailable) break;
       if (timeouts >= SANDBOXES) {
         tests.push({
@@ -574,7 +758,20 @@ async function runChecks(
       // true randomness, not replayable. Its params held to the declared
       // ones and to check() (协议第三版); none to check while those are wrong.
       if (declarationProblems.length > 0) break;
-      const result = await runTest(test, run, {
+      if (hooked) {
+        const result = await runHookTest(test as HookTest, hook, {
+          hooks: declarations.hooks?.names ?? [],
+          twice: true,
+          params: declarations.params,
+          points: declarations.meta?.points === true,
+          raise: declarations.meta?.raise === true,
+          ...(declarations.check ? { check: check as RunHookCheck } : {}),
+        });
+        mostBytes = Math.max(mostBytes, result.bytes ?? 0);
+        if (!keep(test.name, result)) break;
+        continue;
+      }
+      const result = await runTest(test as TestCase, run, {
         protocol: JUDGE_PROTOCOL,
         twice: true,
         params: declarations.params,
@@ -585,27 +782,16 @@ async function runChecks(
         ...(declarations.wake ? { wake } : {}),
         namesWakeAt: wakeAtNamed,
       });
-      const { failure } = result;
-      if (failure?.kind === "load" || failure?.kind === "no-judge") {
-        loadProblem =
-          failure.kind === "load"
-            ? `代码加载不了：${failure.detail}`
-            : failure.detail;
-        break;
-      }
-      if (failure?.kind === "unavailable") {
-        unavailable = true;
-        break;
-      }
-      tests.push({
-        name: test.name,
-        passed: result.passed,
-        ...(result.problem ? { problem: result.problem } : {}),
-        ...(result.actual ? { actual: result.actual } : {}),
-        ms: result.ms,
-      });
-      if (result.unstable) unstable.push(test.name);
+      if (!keep(test.name, result)) break;
     }
+    if (hooked && declarations.hooks && hookTests.length > 0)
+      reminders.push(
+        ...hookReminders(
+          { hooks: declarations.hooks, network },
+          hookTests,
+          mostBytes,
+        ),
+      );
     // It ran, but never said what it declares: its tests were held to
     // nothing, and a pass would keep a version whose params and 封票 nobody
     // knows. Code that fails or hangs has its tests say so.
@@ -618,7 +804,7 @@ async function runChecks(
       unavailable = true;
     if (slowestWakeMs > WAKE_SLOW_MS)
       reminders.push(
-        `最慢一次定时更新（wake）${slowestWakeMs} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`,
+        `最慢一次${slowestRun ? `执行（${slowestRun}）` : "定时更新（wake）"}${slowestWakeMs} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`,
       );
   }
   const passed =
@@ -653,10 +839,11 @@ async function runChecks(
   }
   await env.DB.batch([
     env.DB.prepare(
-      `UPDATE judge_checks SET passed = ?, finished_at = ${databaseNow}, network = ? WHERE id = ?`,
+      `UPDATE judge_checks SET passed = ?, finished_at = ${databaseNow}, network = ?, hooks = ? WHERE id = ?`,
     ).bind(
       Number(passed),
       network && networkProblems.length === 0 ? JSON.stringify(network) : null,
+      declarations.hooks ? JSON.stringify(declarations.hooks) : null,
       checkId,
     ),
     ...usage,

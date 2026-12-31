@@ -68,6 +68,7 @@ export const ADMIN_SETTING_LABELS: Record<
   judge_settings: {
     enabled: "代码判定红包",
     networkEnabled: "代码判定联网",
+    hooksLevel: "判定器新写法",
     dailyOpenLimit: "每人每天最多开放",
     dailyOpenLimitPlus: "开通 PLUS 的人每天最多开放",
     dailyDeployLimit: "每人每天部署",

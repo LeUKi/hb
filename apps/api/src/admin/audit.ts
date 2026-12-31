@@ -126,6 +126,8 @@ function judgeAuditValues(json: unknown): Record<string, boolean | number> {
     ...("networkEnabled" in value
       ? { networkEnabled: value.networkEnabled === true }
       : {}),
+    // 新写法 (0103).
+    ...("hooksLevel" in value ? { hooksLevel: Number(value.hooksLevel) } : {}),
   };
 }
 
