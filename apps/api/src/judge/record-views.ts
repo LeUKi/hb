@@ -97,6 +97,8 @@ type WokeRow = {
   /** In one person's record: what it did to them, and told them. */
   before: number | null;
   after: number | null;
+  /** 新写法: it settled them too. */
+  settles: number | null;
   message: string | null;
 };
 
@@ -163,7 +165,7 @@ const FAILED = `SELECT f.id, f.created_at AS at, f.user_id AS userId, u.username
 const WOKE = `SELECT w.n, COALESCE(w.ran_at, c.paused_at, w.due_at) AS at, w.due_at AS dueAt,
     w.judged_before AS judgedBefore, w.ends, w.failure, w.failure_detail AS detail,
     (SELECT COUNT(*) FROM judge_wake_moves d WHERE d.activity_id = w.activity_id AND d.n = w.n
-      AND d.after_minor <> d.before_minor) AS people,
+      AND (d.after_minor <> d.before_minor OR d.settles = 1)) AS people,
     (SELECT COUNT(*) FROM judge_wake_moves t JOIN notifications o
         ON o.dedupe_key = 'judge:' || t.activity_id || ':' || t.user_id || ':' || t.n
       WHERE t.activity_id = w.activity_id AND t.n = w.n AND t.notify = 1 AND o.status IN ('queued', 'sent')) AS notified`;
@@ -176,12 +178,12 @@ const wokenRows = (
   failed: boolean,
 ) =>
   env.DB.prepare(
-    `${WOKE}, (SELECT json_group_array(json_object('name', name, 'before', before_minor, 'after', after_minor, 'settles', 0))
-        FROM (SELECT COALESCE(NULLIF(u.display_name, ''), u.username) AS name, m.before_minor, m.after_minor
+    `${WOKE}, (SELECT json_group_array(json_object('name', name, 'before', before_minor, 'after', after_minor, 'settles', settles))
+        FROM (SELECT COALESCE(NULLIF(u.display_name, ''), u.username) AS name, m.before_minor, m.after_minor, m.settles
           FROM judge_wake_moves m JOIN users u ON u.id = m.user_id
-          WHERE m.activity_id = w.activity_id AND m.n = w.n AND m.after_minor <> m.before_minor
+          WHERE m.activity_id = w.activity_id AND m.n = w.n AND (m.after_minor <> m.before_minor OR m.settles = 1)
           ORDER BY m.position LIMIT 10)) AS others, w.reveal,
-        NULL AS before, NULL AS after, NULL AS message
+        NULL AS before, NULL AS after, NULL AS settles, NULL AS message
       FROM judge_wakes w JOIN activity_code c ON c.activity_id = w.activity_id
       WHERE w.activity_id = ?1 AND w.n < ?2 AND ${failed ? "" : "(w.ran_at IS NOT NULL OR "}w.failure IS NOT NULL${failed ? "" : ")"}
       ORDER BY w.n DESC LIMIT ?3`,
@@ -198,11 +200,11 @@ const wokenFor = (
   after: number | null,
 ) =>
   env.DB.prepare(
-    `${WOKE}, NULL AS others, NULL AS reveal, m.before_minor AS before, m.after_minor AS after, m.message
+    `${WOKE}, NULL AS others, NULL AS reveal, m.before_minor AS before, m.after_minor AS after, m.settles, m.message
       FROM judge_wake_moves m JOIN judge_wakes w ON w.activity_id = m.activity_id AND w.n = m.n
       JOIN activity_code c ON c.activity_id = w.activity_id
       WHERE m.activity_id = ?1 AND m.user_id = ?2 AND m.n > ?3
-        AND (m.after_minor <> m.before_minor OR m.message IS NOT NULL)
+        AND (m.after_minor <> m.before_minor OR m.message IS NOT NULL OR m.settles = 1)
       ORDER BY m.n LIMIT ?4`,
   )
     .bind(activityId, userId, after ?? 0, JUDGE_RECORDS_PAGE + 1)
@@ -330,7 +332,7 @@ const wokeRow = (
   const others = (JSON.parse(row.others ?? "[]") as OtherMove[]).map(
     (other): JudgeRecordOther => ({
       name: other.name,
-      ...movedOf(other.before, other.after, false),
+      ...movedOf(other.before, other.after, other.settles === 1),
     }),
   );
   return {
@@ -341,8 +343,10 @@ const wokeRow = (
     people: row.people,
     notified: row.notified,
     ...(others.length > 0 ? { others } : {}),
-    ...(row.before !== null && row.after !== null && row.before !== row.after
-      ? movedOf(row.before, row.after, false)
+    ...(row.before !== null &&
+    row.after !== null &&
+    (row.before !== row.after || row.settles === 1)
+      ? movedOf(row.before, row.after, row.settles === 1)
       : {}),
     ...(row.message ? { message: row.message } : {}),
     ...(reveal ? { reveal } : {}),

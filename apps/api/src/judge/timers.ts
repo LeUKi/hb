@@ -20,13 +20,25 @@ export const runsFullSql = (id: string) =>
     AND EXISTS(SELECT 1 FROM (SELECT n, bytes FROM judge_wakes WHERE activity_id = ${id} ORDER BY n DESC LIMIT 1) last_run
       WHERE last_run.n >= ${RUNS_ALWAYS} OR last_run.bytes > ${RUN_SMALL})), 0)`;
 
+/** The first of its 时间表 a hook runs at, no reminder; null for none. */
+export const firstTimerSql = (id: string) =>
+  `(SELECT MIN(due_at) FROM judge_timers WHERE activity_id = ${id} AND enabled = 1 AND kind <> 'reminder' AND ${runsFullSql(id)} = 0)`;
+
 /**
  * When a 红包 next runs by itself, in either style: the 到点执行 its wake()
- * waits for, or the first of its 时间表 that is no reminder.
+ * waits for, or its 时间表's first.
  */
 export const nextDueSql = (id: string) =>
   `COALESCE((SELECT due_at FROM judge_wakes WHERE activity_id = ${id} AND ran_at IS NULL AND failure IS NULL),
-    (SELECT MIN(due_at) FROM judge_timers WHERE activity_id = ${id} AND enabled = 1 AND kind <> 'reminder' AND ${runsFullSql(id)} = 0))`;
+    ${firstTimerSql(id)})`;
+
+/** When onHongbaoTimer next runs, for everyone to see; null for no time. */
+export async function nextHongbaoTimer(env: ApiBindings, activityId: string) {
+  return env.DB.prepare(`SELECT due_at FROM judge_timers
+      WHERE activity_id = ?1 AND user_id = '' AND kind = 'hongbao' AND ${runsFullSql("?1")} = 0`)
+    .bind(activityId)
+    .first<number>("due_at");
+}
 
 /** onHongbaoTimer runs at `dueAt` (kit/runtime timerTime), whatever it was. */
 export const hongbaoTimerStatement = (

@@ -18,6 +18,7 @@ import { app } from "../src/app";
 import type { ApiBindings } from "../src/env";
 import { judgeBatch, type QueuedJudgment } from "../src/judge/batch";
 import { admitCodeClaim } from "../src/judge/claims";
+import { runWake } from "../src/judge/wake";
 import { nextTold } from "../src/notices/judge";
 import { sweepPermits } from "../src/notices/mini";
 import { handleNoticeBatch, NOTIFY_CHUNK } from "../src/notices/outbox";
@@ -410,8 +411,12 @@ async function addPage(person: Actor, query: string) {
 /** One written with hooks: 参加 first, then whatever is sent, `tell` telling. */
 const HOOKS = `export function onHongbaoOpen() { return { notices: 2 }; }
 export function onUserJoin({ state }) { return state ? { refuse: "人满了" } : {}; }
-export function onUserSubmit({ input, player }) {
+export function onHongbaoTimer({ players }) {
+  return { players: players.map(({ id }, index) => ({ id, message: "开打了", notify: index < 2, last: index === 1 })) };
+}
+export function onUserSubmit({ input, player, now }) {
   if (input === "full") return { state: "满" };
+  if (input === "later") return { timer: now + 60000 };
   const [what, id] = input.split(" ");
   const said = { id: id ? Number(id) : player.id, message: what + "！", notify: what !== "last", last: what !== "tell" };
   return { players: [said] };
@@ -529,6 +534,59 @@ describe("a 红包 written with hooks (docs/judge-hooks-design.md §7)", () => {
     await sweepPermits(bindings, sweepAt());
     expect(await kept(two.id)).toEqual({ any: 1 });
     expect(await kept(one.id)).toEqual({ [`judge:${id}`]: 2 });
+  });
+
+  it("tells whom a run says to, over what a submission had for them", async () => {
+    const id = await openHooks();
+    const people = [await actor(), await actor(), await actor()];
+    for (const person of people) {
+      await fill(person.id, "any", 2);
+      await submit(id, person, { ...joining, notices: 2 });
+    }
+    const [one, two, three] = people as [Actor, Actor, Actor];
+    await advanceAttemptCooldown(env.DB, one.id);
+    await submit(id, one, { input: `tell ${two.externalId}` });
+    await vi.waitFor(async () => expect(await rowsOf(id)).toHaveLength(1));
+    await advanceAttemptCooldown(env.DB, one.id);
+    await submit(id, one, { input: "later" });
+    // Its time, come already.
+    const past = Math.floor(Date.now() / 60_000) * 60_000;
+    await env.DB.prepare(
+      "UPDATE judge_timers SET due_at = ? WHERE activity_id = ?",
+    )
+      .bind(past, id)
+      .run();
+    expect(await runWake(bindings, id)).toEqual({
+      kind: "ran",
+      n: 1,
+      ended: false,
+    });
+    expect(
+      (await rowsOf(id)).map(({ user_id, status }) => [user_id, status]).sort(),
+    ).toEqual(
+      [
+        [one.id, "queued"],
+        [two.id, "queued"],
+        [two.id, "skipped"],
+      ].sort(),
+    );
+    expect(
+      await env.DB.prepare(
+        "SELECT notified_at IS NOT NULL AS told FROM judge_wakes WHERE activity_id = ?",
+      )
+        .bind(id)
+        .first("told"),
+    ).toBe(1);
+    // The last word to one of them; the rest may still hear something.
+    expect(await nextTold(bindings, id, two.id)).toBeNull();
+    for (const person of [one, three])
+      expect(await nextTold(bindings, id, person.id)).not.toBeNull();
+    // What they were told is theirs to read again.
+    const mine = await ask<{ items: { wake?: true; message?: string }[] }>(
+      `/activities/${id}/judgments`,
+      three,
+    );
+    expect(mine.items[0]).toMatchObject({ wake: true, message: "开打了" });
   });
 
   it("is made good by the cron when nobody saw to a submission's", async () => {

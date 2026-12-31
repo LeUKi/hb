@@ -63,6 +63,10 @@ ALTER TABLE `activity_code` ADD `hooks` text;
 --> statement-breakpoint
 ALTER TABLE `activity_code` ADD `run_bytes` integer DEFAULT 0 NOT NULL;
 --> statement-breakpoint
+ALTER TABLE `activity_code` ADD `settling_run` integer CHECK(`settling_run` IS NULL OR typeof(`settling_run`)='integer');
+--> statement-breakpoint
+CREATE INDEX `activity_code_settling_run_idx` ON `activity_code` (`activity_id`) WHERE "activity_code"."settling_run" IS NOT NULL;
+--> statement-breakpoint
 ALTER TABLE `code_judgment_moves` ADD `notify` integer DEFAULT false NOT NULL CHECK(`notify` IN (0,1));
 --> statement-breakpoint
 ALTER TABLE `code_judgment_moves` ADD `last` integer DEFAULT false NOT NULL CHECK(`last` IN (0,1));
@@ -207,7 +211,19 @@ CREATE UNIQUE INDEX `activity_announcements_judgment_unique` ON `activity_announ
 -- What it opened with is set as it opens and fixed from then, like its
 -- network; what its runs weigh only grows, and only while it is open.
 CREATE TRIGGER activity_code_hooks_insert_guard BEFORE INSERT ON activity_code
-WHEN NEW.hooks IS NOT NULL OR NEW.run_bytes!=0
+WHEN NEW.hooks IS NOT NULL OR NEW.run_bytes!=0 OR NEW.settling_run IS NOT NULL
+BEGIN SELECT RAISE(ABORT,'invalid_activity_code'); END;
+--> statement-breakpoint
+-- Whom its last run settled are paid some at a time: until all are, nothing
+-- else is judged nor runs (code_judgments_hook_guard, judge_wakes_insert_guard).
+CREATE TRIGGER activity_code_settling_guard BEFORE UPDATE OF settling_run ON activity_code
+WHEN NEW.settling_run IS NOT OLD.settling_run AND (
+ (NEW.settling_run IS NOT NULL AND (OLD.settling_run IS NOT NULL OR NOT EXISTS(SELECT 1 FROM judge_wakes w
+    WHERE w.activity_id=OLD.activity_id AND w.n=NEW.settling_run AND w.hook IS NOT NULL
+      AND w.n=(SELECT MAX(n) FROM judge_wakes WHERE activity_id=OLD.activity_id))))
+ OR (NEW.settling_run IS NULL AND EXISTS(SELECT 1 FROM judge_wake_moves m
+    JOIN code_judge_people p ON p.activity_id=m.activity_id AND p.user_id=m.user_id
+    WHERE m.activity_id=OLD.activity_id AND m.n=OLD.settling_run AND m.settles=1 AND p.settled_at IS NULL)))
 BEGIN SELECT RAISE(ABORT,'invalid_activity_code'); END;
 --> statement-breakpoint
 CREATE TRIGGER activity_code_hooks_guard BEFORE UPDATE OF hooks, run_bytes ON activity_code
@@ -227,14 +243,16 @@ WHEN NEW.hooks IS NOT OLD.hooks AND (OLD.hooks IS NOT NULL OR NEW.protocol<5 OR 
   OR json_type(NEW.hooks,'$.names') IS NOT 'array')
 BEGIN SELECT RAISE(ABORT,'immutable_judge_check'); END;
 --> statement-breakpoint
--- A judgment by a hook in a 红包 that opened with one, by judge() elsewhere.
+-- A judgment by a hook in a 红包 that opened with one, by judge() elsewhere;
+-- none while whom a run settled wait to be paid.
 CREATE TRIGGER code_judgments_hook_guard BEFORE INSERT ON code_judgments
 WHEN (NEW.hook IS NULL) IS NOT (SELECT c.hooks IS NULL FROM activity_code c WHERE c.activity_id=NEW.activity_id)
+ OR EXISTS(SELECT 1 FROM activity_code WHERE activity_id=NEW.activity_id AND settling_run IS NOT NULL)
 BEGIN SELECT RAISE(ABORT,'invalid_code_judgment'); END;
 --> statement-breakpoint
 -- As 0099 has it for wake(). A hook's run comes whole, as it ran: under what
 -- judge_wakes_update_guard asks of a wake that runs, by a hook the 红包
--- opened with, and after the run before it.
+-- opened with, and after the run before it, whoever that settled paid.
 CREATE TRIGGER judge_wakes_insert_guard BEFORE INSERT ON judge_wakes
 WHEN NEW.failure IS NOT NULL OR NEW.tries!=0
  OR NEW.n IS NOT (SELECT COALESCE(MAX(n)+1,1) FROM judge_wakes WHERE activity_id=NEW.activity_id)
@@ -254,7 +272,7 @@ WHEN NEW.failure IS NOT NULL OR NEW.tries!=0
      ORDER BY n DESC LIMIT 1),0)
    OR NOT EXISTS(SELECT 1 FROM activities a JOIN activity_code c ON c.activity_id=a.id
      WHERE a.id=NEW.activity_id AND a.participation_mode='code' AND a.opened_at IS NOT NULL AND a.ended_at IS NULL
-       AND NEW.ran_at<a.deadline AND c.paused_at IS NULL AND c.stopped_at IS NULL
+       AND NEW.ran_at<a.deadline AND c.paused_at IS NULL AND c.stopped_at IS NULL AND c.settling_run IS NULL
        AND (NEW.fetches_ciphertext IS NULL OR c.network IS NOT NULL)
        AND EXISTS(SELECT 1 FROM json_each(c.hooks,'$.names') WHERE value=NEW.hook))))
 BEGIN SELECT RAISE(ABORT,'invalid_judge_wake'); END;

@@ -975,6 +975,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
+        },
+        "settling_run": {
+          "name": "settling_run",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -988,6 +995,12 @@
           "columns": ["activity_id"],
           "isUnique": false,
           "where": "\"activity_code\".\"protocol\" >= 5 AND \"activity_code\".\"settled_at\" IS NULL"
+        },
+        "activity_code_settling_run_idx": {
+          "name": "activity_code_settling_run_idx",
+          "columns": ["activity_id"],
+          "isUnique": false,
+          "where": "\"activity_code\".\"settling_run\" IS NOT NULL"
         },
         "activity_code_stopped_idx": {
           "name": "activity_code_stopped_idx",

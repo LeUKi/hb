@@ -2664,6 +2664,11 @@ export const activityCode = sqliteTable(
     hooks: text("hooks"),
     /** What its runs besides submissions were written with so far (§6), in bytes. */
     runBytes: integer("run_bytes").notNull().default(0),
+    /**
+     * The last of those runs, by its number, while whom it settled are still
+     * being paid, some at a time (§6): nothing else runs before they are.
+     */
+    settlingRun: integer("settling_run"),
   },
   (table) => [
     // 判定器广场 (judge-square §8): the 红包 each 判定器 and version opened.
@@ -2672,6 +2677,10 @@ export const activityCode = sqliteTable(
     index("activity_code_settling_idx")
       .on(table.activityId)
       .where(sql`${table.protocol} >= 5 AND ${table.settledAt} IS NULL`),
+    // Those a run has not settled everyone of: the sweep sees to them.
+    index("activity_code_settling_run_idx")
+      .on(table.activityId)
+      .where(sql`${table.settlingRun} IS NOT NULL`),
     // 操作记录: those the 站长 stopped.
     index("activity_code_stopped_idx")
       .on(table.stoppedAt, table.activityId)

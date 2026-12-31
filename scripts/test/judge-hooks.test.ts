@@ -410,7 +410,7 @@ describe("what judge.js declares", () => {
       ),
     ).toEqual({
       problems: [
-        "network 第 1 个：only 里的 onUserJoin 不是这份代码导出的 hook",
+        "network 第 1 个：only 里的 onUserJoin 不是这份代码导出的事件处理函数",
       ],
     });
   });
@@ -834,7 +834,7 @@ describe("the kit's commands on hooks", () => {
       const seeds = { random: TEST_SEED, user: TEST_SEED };
       expect(await hook("onUserSubmit", input, seeds)).toMatchObject({
         answer: {
-          state: expect.stringContaining("这个 hook 不能联网"),
+          state: expect.stringContaining("这个事件处理函数不能联网"),
         },
       });
       const answers = [{ url: "https://a.example.com/x", json: 1 }];

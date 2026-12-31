@@ -387,12 +387,13 @@ export function ledgerHongbao(
  * (🐟额 or a payment, shareStatements) — and their part marked settled at
  * `at`. `claimId` is the claim made, or null for 0; `paymentId`, the
  * 商户's payment made with it, and `pointsId`, the 三方积分 payout, if one
- * was.
+ * was. `known`: their account and the 商户, read already.
  */
 export async function settlementStatements(
   env: ApiBindings,
   activity: ActivityRow,
   person: { userId: string; amount: number; at: number },
+  known?: Parameters<typeof shareStatements>[3],
 ) {
   const settle = (claimId: string | null) =>
     env.DB.prepare(`UPDATE code_judge_people SET settled_at = ?, settled_minor = pending_minor, claim_id = ?,
@@ -419,14 +420,19 @@ export async function settlementStatements(
     activity.funding === "points" && activity.authorId !== person.userId
       ? pointsPaymentId()
       : null;
-  const way = await shareStatements(env, activity, {
-    claimId,
-    taskId,
-    userId: person.userId,
-    inventoryId,
-    amountMinor: person.amount,
-    ...(pointsId ? { pointsPaymentId: pointsId } : {}),
-  });
+  const way = await shareStatements(
+    env,
+    activity,
+    {
+      claimId,
+      taskId,
+      userId: person.userId,
+      inventoryId,
+      amountMinor: person.amount,
+      ...(pointsId ? { pointsPaymentId: pointsId } : {}),
+    },
+    known,
+  );
   return {
     claimId,
     pointsId,
@@ -478,9 +484,70 @@ export async function settlingPaused(env: ApiBindings, activity: ActivityRow) {
   );
 }
 
-/** People settled a batch at a time as it ends, and batches a call. */
+/** People settled a batch at a time, and batches a call. */
 const SETTLE_PAGE = 20;
 const SETTLE_ROUNDS = 10;
+
+/**
+ * Settles these people together, in this order (settlementStatements), what
+ * each payment takes of their accounts and of the 商户 read once for all;
+ * `more` goes in after them. Which 三方积分 payouts were made comes back.
+ */
+async function settlePage(
+  env: ApiBindings,
+  activity: ActivityRow,
+  people: { userId: string; pending: number }[],
+  at: number,
+  more: D1PreparedStatement[] = [],
+) {
+  // A 🐟额红包 pays by the user's ID alone.
+  const paid = people.filter(({ pending }) => pending > 0);
+  const elsewhere = activity.funding !== "balance" && paid.length > 0;
+  const [accounts, merchant] = elsewhere
+    ? await Promise.all([
+        env.DB.prepare(
+          "SELECT id, external_id AS externalId, username FROM users WHERE id IN (SELECT value FROM json_each(?))",
+        )
+          .bind(JSON.stringify(paid.map(({ userId }) => userId)))
+          .all<{ id: string; externalId: string; username: string }>(),
+        activity.funding === "merchant"
+          ? env.DB.prepare(
+              "SELECT client_id, version FROM merchants WHERE id = ? AND author_id = ? AND mode = ?",
+            )
+              .bind(
+                activity.merchantId,
+                activity.authorId,
+                activity.paymentMode,
+              )
+              .first<{ client_id: string; version: number }>()
+          : null,
+      ])
+    : [null, null];
+  const accountOf = new Map(accounts?.results.map((user) => [user.id, user]));
+  const statements: D1PreparedStatement[] = [];
+  const pointsIds: string[] = [];
+  let paymentId: string | null = null;
+  for (const { userId, pending } of people) {
+    const settlement = await settlementStatements(
+      env,
+      activity,
+      { userId, amount: pending, at },
+      elsewhere ? { user: accountOf.get(userId) ?? null, merchant } : undefined,
+    );
+    statements.push(...settlement.statements);
+    if (settlement.pointsId) pointsIds.push(settlement.pointsId);
+    paymentId ??= settlement.paymentId;
+  }
+  if (statements.length + more.length > 0)
+    await env.DB.batch([...statements, ...more]);
+  // One of the page's wakes its 商户, which goes on to the rest itself, one
+  // at a time.
+  if (paymentId)
+    await flushPaymentOutbox(env, paymentId).catch(() => {
+      console.error("activity_settle_wake_failed", { activityId: activity.id });
+    });
+  return pointsIds;
+}
 
 /**
  * 结算中 (§2 红包结束时的统一结算): everyone a protocol 5 红包 that has
@@ -510,6 +577,10 @@ export async function settleEnded(env: ApiBindings, activityId: string) {
           activityId,
         ),
         refundStatement(env, activityId),
+        // Those a run had settled just before it ended are paid as well.
+        env.DB.prepare(
+          "UPDATE activity_code SET settling_run = NULL WHERE activity_id = ? AND settling_run IS NOT NULL",
+        ).bind(activityId),
       ]);
       // Everyone's 三方积分 payout is written: woken together, once, by
       // whichever call marked it settled. The 5-minute sweep sends what a
@@ -525,27 +596,57 @@ export async function settleEnded(env: ApiBindings, activityId: string) {
       (await settlingPaused(env, activity))
     )
       return false;
-    const at = Date.now();
-    const statements = [];
-    let paymentId: string | null = null;
-    for (const person of page.results) {
-      const settlement = await settlementStatements(env, activity, {
-        userId: person.userId,
-        amount: person.pending,
-        at,
-      });
-      statements.push(...settlement.statements);
-      paymentId ??= settlement.paymentId;
-    }
-    await env.DB.batch(statements);
-    // One of the page's wakes its 商户, which goes on to the rest itself,
-    // one at a time. 三方积分's are woken once everyone is settled (above).
-    if (paymentId)
-      await flushPaymentOutbox(env, paymentId).catch(() => {
-        console.error("activity_settle_wake_failed", { activityId });
-      });
+    await settlePage(env, activity, page.results, Date.now());
   }
   return !(await isSettling(env, activityId));
+}
+
+/**
+ * 新写法 (docs/judge-hooks-design.md §6): whom the nth run of a hook settled,
+ * up to 500 of them, a page at a time in the order it named them, right
+ * after the run was written (activity_code.settling_run). Until the last is,
+ * nothing else is judged there; one cut short is gone on with first. Which
+ * are left: none, `some` for the next call, or those it may not pay now
+ * (`waits`); `pointsIds`, the 三方积分 payouts made, to wake.
+ */
+export async function settleRun(
+  env: ApiBindings,
+  activity: ActivityRow,
+  n: number,
+): Promise<{ left: "none" | "some" | "waits"; pointsIds: string[] }> {
+  const pointsIds: string[] = [];
+  for (let round = 0; round < SETTLE_ROUNDS; round += 1) {
+    const page =
+      await env.DB.prepare(`SELECT m.user_id AS userId, p.pending_minor AS pending, m.created_at AS at
+      FROM judge_wake_moves m JOIN code_judge_people p ON p.activity_id = m.activity_id AND p.user_id = m.user_id
+      WHERE m.activity_id = ? AND m.n = ? AND m.settles = 1 AND p.settled_at IS NULL ORDER BY m.position LIMIT ?`)
+        .bind(activity.id, n, SETTLE_PAGE)
+        .all<{ userId: string; pending: number; at: number }>();
+    if (
+      page.results.some((person) => person.pending > 0) &&
+      (await settlingPaused(env, activity))
+    )
+      return { left: "waits", pointsIds };
+    const last = page.results.length < SETTLE_PAGE;
+    pointsIds.push(
+      ...(await settlePage(
+        env,
+        activity,
+        page.results,
+        // As the run said it, whenever it comes to it.
+        page.results[0]?.at ?? 0,
+        last
+          ? [
+              env.DB.prepare(
+                "UPDATE activity_code SET settling_run = NULL WHERE activity_id = ? AND settling_run = ?",
+              ).bind(activity.id, n),
+            ]
+          : [],
+      )),
+    );
+    if (last) return { left: "none", pointsIds };
+  }
+  return { left: "some", pointsIds };
 }
 
 /** A protocol 5 judgment's own part of ClaimResult: what moved, what it settled. */

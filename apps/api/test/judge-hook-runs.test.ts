@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOURCE_HEADER } from "../src/activities/claim-service";
 import { createActivity, getPublicActivity } from "../src/activities/service";
 import { app } from "../src/app";
-import { type JudgeRow, judgeData } from "../src/judge/storage";
+import { judgeData } from "../src/judge/storage";
+import { runWake } from "../src/judge/wake";
 import { decryptString } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
@@ -743,9 +744,10 @@ describe("参加、提交", () => {
     const adds = await Promise.all(
       users.map((user) => submit(id, user, "add 20")),
     );
-    expect(adds.map(({ body }) => body.result)).toEqual([
-      ...Array(5).fill("judged"),
+    // In whichever order they came.
+    expect(adds.map(({ body }) => body.result).sort()).toEqual([
       "ended",
+      ...Array(5).fill("judged"),
     ]);
     expect(await activityRow(id)).toMatchObject({ endReason: "exhausted" });
   });
@@ -769,5 +771,473 @@ describe("参加、提交", () => {
       .run();
     expect((await submit(id, user, "add 5")).status).toBe(200);
     expect(said(await join(id, other))).toMatchObject({ status: 403 });
+  });
+});
+
+/** Every run nobody submitted for, in order, with what it wrote. */
+const runs = async (id: string) =>
+  Promise.all(
+    (
+      await env.DB.prepare(
+        "SELECT n, hook, due_at AS dueAt, ran_at AS ranAt, judged_before AS judgedBefore, ends, bytes, ledger_ciphertext AS ledger FROM judge_wakes WHERE activity_id = ? ORDER BY n",
+      )
+        .bind(id)
+        .all<{ n: number; ledger: string } & Record<string, unknown>>()
+    ).results.map(async ({ ledger, ...row }) => ({
+      ...row,
+      ledger: JSON.parse(
+        await decryptString(
+          ledger,
+          env,
+          `${judgeData(id, "ledger")}:wake:${row.n}`,
+        ),
+      ),
+    })),
+  );
+const runMoves = async (id: string) =>
+  (
+    await env.DB.prepare(
+      "SELECT n, position, user_id AS userId, before_minor AS was, after_minor AS now, settles, message FROM judge_wake_moves WHERE activity_id = ? ORDER BY n, position",
+    )
+      .bind(id)
+      .all()
+  ).results;
+/** The clock to the minute `at` comes due at, and its alarm run. */
+async function pass(id: string, at: number) {
+  ahead += Math.max(0, minute(at) - Date.now());
+  await alarm(id);
+}
+
+describe("定时", () => {
+  it("runs onHongbaoTimer at its minute, with everyone there, and then the next it asked for", async () => {
+    const [one, two] = [await actor(), await actor()];
+    const id = await open({
+      timer: `return {
+        state: { given: players, unclaimed: hongbao.unclaimed, state },
+        view: { summary: "换了一轮" },
+        timer: now + 5 * 60000,
+        players: [
+          { id: players[1].id, add: 12, message: "到你了", state: { round: 1 }, announce: "先到先得" },
+          { id: players[0].id, add: -5, view: { summary: "少了" }, param: "p2" },
+        ],
+      };`,
+    });
+    const { openedAt } = await activityRow(id);
+    const due = minute(openedAt + 90_000);
+    expect(await alarmAt(id)).toBeLessThanOrEqual(due);
+    expect((await getPublicActivity(bindings, id)).judge?.wakeAt).toBe(
+      new Date(due).toISOString(),
+    );
+    await join(id, one);
+    await join(id, two);
+    await submit(id, one, "add 30");
+    // Not before its time.
+    await alarm(id);
+    expect(await runs(id)).toEqual([]);
+
+    await pass(id, due);
+    const [run, ...more] = await runs(id);
+    expect(more).toEqual([]);
+    expect(run).toMatchObject({
+      n: 1,
+      hook: "onHongbaoTimer",
+      dueAt: due,
+      judgedBefore: 3,
+      ends: 0,
+      ledger: {
+        players: [
+          { id: uid(two), add: 12, settle: false, state: { round: 1 } },
+          { id: uid(one), add: -5, view: { summary: "少了" }, link: "p2" },
+        ],
+      },
+    });
+    const ranAt = Number(run?.ranAt);
+    expect(ranAt).toBeGreaterThanOrEqual(due);
+    const kept = await stateOf(id);
+    expect(kept).toEqual({
+      given: [
+        {
+          id: uid(one),
+          username: expect.any(String),
+          name: expect.any(String),
+          avatar: null,
+          level: 2,
+          attempts: 2,
+          pending: 30,
+          state: { last: "add 30" },
+        },
+        expect.objectContaining({
+          id: uid(two),
+          attempts: 1,
+          pending: 0,
+          state: { joinedAt: expect.any(Number) },
+        }),
+      ],
+      unclaimed: 70,
+      state: { joined: 2 },
+    });
+    expect(await runMoves(id)).toMatchObject([
+      { userId: two.id, was: 0, now: 12, settles: 0, message: "到你了" },
+      { userId: one.id, was: 30, now: 25, settles: 0, message: null },
+    ]);
+    expect(await people(id)).toMatchObject([
+      { pending: 25, link: "p2" },
+      { pending: 12 },
+    ]);
+    const row = await code(id);
+    expect(row).toMatchObject({
+      view_summary: "换了一轮",
+      run_bytes: run?.bytes,
+      settling_run: null,
+      pending_minor: 37,
+    });
+    expect(Number(run?.bytes)).toBeGreaterThanOrEqual(1024 + 200);
+    // The next, and everyone told what they may see.
+    const next = minute(ranAt + 5 * MINUTE);
+    expect(await timers(id)).toMatchObject([{ kind: "hongbao", dueAt: next }]);
+    expect(await alarmAt(id)).toBeLessThanOrEqual(next);
+    const shown = await getPublicActivity(bindings, id);
+    expect(shown.judge).toMatchObject({
+      wakeAt: new Date(next).toISOString(),
+      announcements: { latest: [{ text: "先到先得" }, {}, {}] },
+    });
+    expect(given(await submit(id, two, "看看"))).toMatchObject({
+      player: { pending: 12, state: { round: 1 } },
+    });
+  });
+
+  it("tells onUserTimer whose times came, people's before the 红包's own, and each once", async () => {
+    const [one, two, three] = [await actor(), await actor(), await actor()];
+    const at = minute(Date.now() + 2 * MINUTE);
+    const id = await open({
+      open: `return { state: [], timer: ${at} };`,
+      join: `return { players: [{ id: player.id, timers:
+        player.id === ${uid(one)} ? { hatch: ${at}, feed: ${at - MINUTE}, late: ${at + 9 * MINUTE} }
+        : player.id === ${uid(two)} ? { hatch: ${at - 1} } : { hatch: ${at + 9 * MINUTE} } }] };`,
+      timer: "return { state: [...state, 'hongbao'] };",
+      more: `export function onUserTimer({ now, timers, players, state }) {
+        return {
+          state: [...state, timers.map(({ player, due }) => [player.id, due, player.attempts]), players.length],
+          players: timers.map(({ player, due }) => ({
+            id: player.id,
+            add: due.length,
+            timers: { hatch: now + 60000, feed: null },
+          })),
+        };
+      }`,
+    });
+    for (const user of [two, one, three]) await join(id, user);
+    // Nobody's own times are anyone else's to see.
+    expect((await getPublicActivity(bindings, id)).judge?.wakeAt).toBe(
+      new Date(at).toISOString(),
+    );
+    // Late: what came due meanwhile is one run.
+    ahead += at - Date.now() + 1;
+    await alarm(id);
+    expect(await runs(id)).toMatchObject([
+      {
+        hook: "onUserTimer",
+        dueAt: at - MINUTE,
+        ledger: {
+          due: [
+            { id: uid(two), keys: ["hatch"] },
+            { id: uid(one), keys: ["feed", "hatch"] },
+          ],
+        },
+      },
+    ]);
+    // The 红包's own is still due: at once, on the next alarm.
+    expect(await alarmAt(id)).toBeLessThanOrEqual(Date.now() + 1000);
+    await alarm(id);
+    expect((await runs(id)).map(({ hook }) => hook)).toEqual([
+      "onUserTimer",
+      "onHongbaoTimer",
+    ]);
+    expect(await stateOf(id)).toEqual([
+      [
+        [uid(two), [{ key: "hatch", at }], 1],
+        [
+          uid(one),
+          [
+            { key: "feed", at: at - MINUTE },
+            { key: "hatch", at },
+          ],
+          1,
+        ],
+      ],
+      3,
+      "hongbao",
+    ]);
+    expect(await people(id)).toMatchObject([
+      { userId: two.id, pending: 1 },
+      { userId: one.id, pending: 2 },
+      { userId: three.id, pending: 0 },
+    ]);
+    const left = await timers(id);
+    const again = minute(at + 1 + MINUTE);
+    expect(left).toHaveLength(4);
+    expect(left).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ userId: one.id, key: "hatch", dueAt: again }),
+        expect.objectContaining({ userId: two.id, key: "hatch", dueAt: again }),
+        expect.objectContaining({ userId: one.id, key: "late" }),
+        expect.objectContaining({ userId: three.id, key: "hatch" }),
+      ]),
+    );
+    expect(
+      (await getPublicActivity(bindings, id)).judge?.wakeAt,
+    ).toBeUndefined();
+  });
+
+  it("sets its alarm for a time a submission asked for, and runs it before whoever comes after", async () => {
+    const [user, other] = [await actor(), await actor()];
+    const at = minute(Date.now() + 2 * MINUTE);
+    const id = await open({
+      open: null,
+      join: "return {};",
+      does: [`{ timer: ${at} }`, "{ timer: null }"],
+      timer: "return { state: 'ran' };",
+    });
+    const { deadline } = await activityRow(id);
+    expect((await alarmAt(id)) ?? deadline).toBeGreaterThan(at);
+    await join(id, user);
+    await submit(id, user, "do 0");
+    await vi.waitFor(async () =>
+      expect(await alarmAt(id)).toBeLessThanOrEqual(at),
+    );
+    // Taken back: nothing runs at it. Asked for again, it does.
+    await submit(id, user, "do 1");
+    expect(await timers(id)).toEqual([]);
+    await submit(id, user, "do 0");
+    // Past it, its alarm not yet gone off: whoever comes now comes after.
+    ahead += at - Date.now() + 5;
+    expect(
+      given(
+        await submit(id, other, "x").then(async (answer) => {
+          expect(said(answer)).toEqual({ status: 409, code: "NOT_JOINED" });
+          return submit(id, user, "看看");
+        }),
+      ),
+    ).toMatchObject({ state: "ran" });
+    expect(await runs(id)).toMatchObject([{ judgedBefore: 4, dueAt: at }]);
+  });
+
+  it("ends the 红包 when it says so, or has given all of it, everyone settled", async () => {
+    for (const [answer, endReason, amounts] of [
+      [
+        "{ end: true, players: [{ id: players[1].id, add: 40, settle: true }] }",
+        "judge",
+        [10, 40],
+      ],
+      [
+        "{ players: players.map(({ id }) => ({ id, add: 50 })) }",
+        "exhausted",
+        [60, 40],
+      ],
+    ] as const) {
+      const [one, two] = [await actor(), await actor()];
+      const id = await open({
+        join: `return { players: [{ id: player.id, timers: { a: now + ${20 * MINUTE} } }] };`,
+        timer: `return ${answer};`,
+        more: "export function onUserTimer() { return {}; }",
+      });
+      await join(id, one);
+      await join(id, two);
+      await submit(id, one, "add 10");
+      const { openedAt } = await activityRow(id);
+      await pass(id, openedAt + 90_000);
+      expect(await activityRow(id)).toMatchObject({ endReason });
+      expect((await people(id)).map(({ settled }) => settled)).toEqual(amounts);
+      expect(await code(id)).toMatchObject({ settling_run: null });
+      expect(await timers(id)).toEqual([]);
+      expect(await runs(id)).toHaveLength(1);
+    }
+  });
+
+  it("pauses at once for what it threw or may not say, and keeps why", async () => {
+    for (const [timer, kind, words] of [
+      ["throw new Error('炸了');", "threw", "炸了"],
+      [
+        "return { players: [{ id: 424242424, add: 1 }] };",
+        "invalid",
+        "424242424",
+      ],
+      ["return { refuse: '不' };", "invalid", "refuse"],
+      [
+        "return { players: [{ id: players[0].id, timers: { a: now + 60000 } }] };",
+        "invalid",
+        "onUserTimer",
+      ],
+    ] as const) {
+      const user = await actor();
+      const id = await open({ timer });
+      await join(id, user);
+      const { openedAt } = await activityRow(id);
+      await pass(id, openedAt + 90_000);
+      const { results } = await env.DB.prepare(
+        "SELECT hook, kind, detail, paused FROM judge_run_failures WHERE activity_id = ?",
+      )
+        .bind(id)
+        .all();
+      expect(results).toEqual([
+        {
+          hook: "onHongbaoTimer",
+          kind,
+          detail: expect.stringContaining(words),
+          paused: 1,
+        },
+      ]);
+      expect(await runs(id)).toEqual([]);
+      expect(await code(id)).toMatchObject({
+        paused_at: expect.any(Number),
+        run_bytes: 0,
+      });
+      expect((await getPublicActivity(bindings, id)).judge).toMatchObject({
+        paused: true,
+        pausedByWake: true,
+      });
+      expect(said(await submit(id, user, "x"))).toEqual({
+        status: 409,
+        code: "CODE_PAUSED",
+      });
+    }
+  });
+
+  it("names someone settled as settled, not as a stranger", async () => {
+    const [one, two] = [await actor(), await actor()];
+    const id = await open({
+      timer: `return { players: [{ id: ${uid(one)}, add: 1 }] };`,
+    });
+    await join(id, one);
+    await join(id, two);
+    await submit(id, one, "cash");
+    const { openedAt } = await activityRow(id);
+    await pass(id, openedAt + 90_000);
+    expect(
+      await env.DB.prepare(
+        "SELECT detail FROM judge_run_failures WHERE activity_id = ?",
+      )
+        .bind(id)
+        .first("detail"),
+    ).toContain("已经结算了");
+  });
+
+  it("pays everyone one run settled, many at a time, before anything else is judged", async () => {
+    const users = await Promise.all(Array.from({ length: 25 }, () => actor()));
+    const id = await open({
+      timer: `return {
+        players: players.map((player, index) => ({ id: player.id, add: index % 5 === 4 ? 0 : 1, settle: index !== 24, message: "发给你" })),
+      };`,
+    });
+    await Promise.all(users.map((user) => join(id, user)));
+    const { openedAt } = await activityRow(id);
+    await pass(id, openedAt + 90_000);
+    const [run] = await runs(id);
+    const kept = await env.DB.prepare(
+      "SELECT p.user_id AS userId, p.settled_minor AS amount, p.settled_at AS at, r.position FROM code_judge_people p LEFT JOIN claims c ON c.id = p.claim_id LEFT JOIN reward_inventory r ON r.id = c.inventory_id AND r.activity_id = c.activity_id JOIN judge_wake_moves m ON m.activity_id = p.activity_id AND m.user_id = p.user_id WHERE p.activity_id = ? ORDER BY m.position",
+    )
+      .bind(id)
+      .all<{ at: number | null; amount: number | null; position: number }>();
+    expect(kept.results.map(({ at }) => at)).toEqual([
+      ...Array(24).fill(run?.ranAt),
+      null,
+    ]);
+    // Claims in the order it named them; those with nothing have none.
+    expect(
+      kept.results.flatMap(({ position }) =>
+        position === null ? [] : [position],
+      ),
+    ).toEqual(Array.from({ length: 20 }, (_, index) => index));
+    expect(await code(id)).toMatchObject({ settling_run: null });
+    expect(await activityRow(id)).toMatchObject({ endedAt: null });
+    const last = kept.results[24] as unknown as { userId: string };
+    for (const user of users)
+      expect(said(await submit(id, user, "还在"))).toEqual(
+        user.id === last.userId ||
+          (kept.results.find(
+            (row) => (row as unknown as { userId: string }).userId === user.id,
+          )?.amount ?? 0) > 0
+          ? { status: 200, code: undefined }
+          : { status: 409, code: "CODE_SETTLED" },
+      );
+  });
+
+  it("goes on with whom it settled when that was cut short, before anything else", async () => {
+    const [one, two] = [await actor(), await actor()];
+    const id = await open({
+      timer: `return { state: "ran", timer: now + 60000, players: players.map(({ id }) => ({ id, add: 7, settle: true })) };`,
+    });
+    await join(id, one);
+    await join(id, two);
+    const { openedAt } = await activityRow(id);
+    ahead += minute(openedAt + 90_000) - Date.now();
+    // Its own batch goes in; the one that pays them is lost.
+    let batches = 0;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "batch")
+          return (statements: D1PreparedStatement[]) => {
+            batches += 1;
+            if (batches > 1)
+              throw new Error("D1_ERROR: Network connection lost");
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    expect(await runWake({ ...bindings, DB }, id)).toEqual({ kind: "retry" });
+    expect(await code(id)).toMatchObject({
+      settling_run: 1,
+      pending_minor: 14,
+    });
+    expect(await runs(id)).toHaveLength(1);
+    // The database itself takes nothing else meanwhile, nor forgets them.
+    await expect(
+      env.DB.prepare(
+        "UPDATE activity_code SET settling_run = NULL WHERE activity_id = ?",
+      )
+        .bind(id)
+        .run(),
+    ).rejects.toThrow("invalid_activity_code");
+    // The next to come has them paid first: one of them, who is then done.
+    expect(said(await submit(id, one, "x"))).toEqual({
+      status: 409,
+      code: "CODE_SETTLED",
+    });
+    expect(await code(id)).toMatchObject({ settling_run: null });
+    expect(await people(id)).toMatchObject([{ settled: 7 }, { settled: 7 }]);
+    expect(await runs(id)).toHaveLength(1);
+    expect(await judged(id)).toHaveLength(2);
+  });
+
+  it("runs no timer any more once its records are full, and goes on judging", async () => {
+    const user = await actor();
+    const id = await open({
+      timer:
+        'return { state: String(now).padEnd(60000, "x"), timer: now + 60000 };',
+    });
+    await join(id, user);
+    const { openedAt } = await activityRow(id);
+    await pass(id, openedAt + 90_000);
+    const [run] = await runs(id);
+    expect(Number(run?.bytes)).toBeGreaterThan(64 * 1024);
+    // Large, but there is room: its next still runs.
+    expect(await timers(id)).toHaveLength(1);
+    expect((await getPublicActivity(bindings, id)).judge?.wakeAt).toBeDefined();
+    await env.DB.prepare(
+      "UPDATE activity_code SET run_bytes = 32 * 1024 * 1024 WHERE activity_id = ?",
+    )
+      .bind(id)
+      .run();
+    expect(
+      (await getPublicActivity(bindings, id)).judge?.wakeAt,
+    ).toBeUndefined();
+    ahead += 5 * MINUTE;
+    await alarm(id);
+    expect(await runs(id)).toHaveLength(1);
+    expect((await submit(id, user, "add 5")).status).toBe(200);
+    expect(await runs(id)).toHaveLength(1);
+    expect(await timers(id)).toHaveLength(1);
   });
 });

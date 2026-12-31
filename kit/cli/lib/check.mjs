@@ -268,7 +268,7 @@ export async function checkCommand({ dir, print = console.log }) {
       row(
         !all.loadProblem,
         hooked
-          ? `代码能加载，导出了 ${hooks.names.join("、") || "……没有 hook"}`
+          ? `代码能加载，导出了 ${hooks.names.join("、") || "……没有事件处理函数"}`
           : "代码能加载、导出了 judge",
       ),
     );
@@ -469,7 +469,7 @@ export async function checkCommand({ dir, print = console.log }) {
         ? `提醒：最慢一次 ${slowest} 毫秒，超过 ${SLOW_MS} 毫秒，线上可能超时`
         : `  最慢一次 ${slowest} 毫秒`,
     );
-  const wakeName = hooked ? "没有人提交的 hook " : "定时更新（wake）";
+  const wakeName = hooked ? "没有人提交的事件处理函数" : "定时更新（wake）";
   if (slowestWake !== null)
     print(
       isSlowWake(slowestWake)

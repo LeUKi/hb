@@ -487,7 +487,7 @@ export interface Meta {
    */
   sealed?: true;
   /**
-   * 只有 hook 写法能写，写 true：只能在附带网页里玩（要同时写 page）。点「开」直接打开
+   * 只有用事件处理函数写的判定器能写，写 true：只能在附带网页里玩（要同时写 page）。点「开」直接打开
    * 网页，红包页上没有输入框；参加由网页调 hb.join()。只是界面，会写脚本的人照样能直接提交。
    */
   pageOnly?: true;
@@ -679,10 +679,10 @@ export type Wake = (
   tools: SetupTools,
 ) => WakeAnswer | Promise<WakeAnswer>;
 
-/* ---- 新写法：hook ---- */
+/* ---- 新写法：事件处理函数（event handler） ---- */
 
 /**
- * 新写法：judge.js 导出下面这些 hook，不再导出 judge、wake、setup。写了哪个，红包站
+ * 新写法：judge.js 导出下面这些事件处理函数，不再导出 judge、wake、setup。写了哪个，红包站
  * 才会在那时执行它；开放时定下，之后不能改。每个都是 `(input, tools)`，返回同一种
  * 格式（HookAnswer）。一份代码只能用一种写法。
  */
@@ -716,7 +716,7 @@ export interface HookPlayer {
   state: Json;
 }
 
-/** hook 收到的红包。金额都是整数分；三方积分红包是多少个最小单位。 */
+/** 事件处理函数收到的红包。金额都是整数分；三方积分红包是多少个最小单位。 */
 export interface HookHongbao {
   title: string;
   /** 总奖池，含加注的 */
@@ -738,13 +738,13 @@ export interface HookHongbao {
   points: { name: string; unit: string; host: string } | null;
 }
 
-/** check()、explain() 拿到的红包，hook 写法的。 */
+/** check()、explain() 拿到的红包，用事件处理函数写的。 */
 export type HookOpening = Pick<
   HookHongbao,
   "title" | "total" | "openedAt" | "endsAt" | "unit" | "step" | "points"
 >;
 
-/** 每个 hook 都收到的。 */
+/** 每个事件处理函数都收到的。 */
 export interface HookInput {
   /** 执行的时间（服务器时钟）；Date.now()、new Date() 都是它 */
   now: number;
@@ -772,7 +772,7 @@ export interface SubmitInput extends HookInput {
   source: "viewer" | "token" | "backend";
 }
 
-/** onUserTimer、onHongbaoTimer 这些没有提交的人的 hook 收到的。 */
+/** onUserTimer、onHongbaoTimer 这些没有提交的人的事件处理函数收到的。 */
 export interface PlayersInput extends HookInput {
   /** 参加过、还没结算的玩家，按参加的先后 */
   players: HookPlayer[];
@@ -830,7 +830,7 @@ export interface PlayerAnswer {
   view?: View | null;
   /** 这个人分享红包时链接后面带的 ?p=，null 是清空 */
   param?: string | null;
-  /** 给这个人的一句话，纯文字；提交时最多 100 个字，别的 hook 最多 200 个字 */
+  /** 给这个人的一句话，纯文字；处理提交时最多 100 个字，别的事件处理函数最多 200 个字 */
   message?: string;
   /** true：message 同时发微通知，用掉预留的 1 条；没有预留的不发 */
   notify?: boolean;
@@ -857,9 +857,9 @@ export interface PlayerAnswer {
   announce?: string;
 }
 
-/** 每个 hook 的返回，都可以不写；没有要改的返回 {}。 */
+/** 每个事件处理函数的返回，都可以不写；没有要改的返回 {}。 */
 export interface HookAnswer {
-  /** 提交时本人和另外 10 个人，别的 hook 最多 500 人，onHongbaoEnd 最多 5000 人 */
+  /** 处理提交时本人和另外 10 个人，别的事件处理函数最多 500 人，onHongbaoEnd 最多 5000 人 */
   players?: PlayerAnswer[];
   /** 整个红包共用的数据，整个换掉；最大 64 KB */
   state?: Json;
@@ -882,7 +882,7 @@ export type EndAnswer =
   | Omit<HookAnswer, "timer" | "notices" | "end">
   | { retryAfter: number };
 
-/** hook 的工具：同 Tools，even() 和 lucky() 要写按几份分。 */
+/** 事件处理函数的工具：同 Tools，even() 和 lucky() 要写按几份分。 */
 export type HookTools = Omit<Tools, "userRandom" | "money"> & {
   money: {
     even(n: number): number;
@@ -919,7 +919,7 @@ export type OnHongbaoEnd = Hook<EndInput, EndAnswer, HookTools>;
  */
 export type Backend = string | ParamRef;
 
-/** hook 写法的 network：每项能多写 only，只让列出的 hook 请求这个地址。 */
+/** 用事件处理函数写的，network 每项能多写 only，只让列出的函数请求这个地址。 */
 export type HookNetwork = readonly (
   | string
   | ((ParamRef | { url: string; token?: true }) & {
@@ -981,7 +981,7 @@ export interface TestFile {
   $schema?: string;
   /** 每条测试默认用的参数（测试自己写了 params 就用自己的） */
   params?: Params;
-  /** judge.js 用 hook 写的，是 HookTestCase */
+  /** judge.js 用事件处理函数写的，是 HookTestCase */
   tests: TestCase[] | HookTestCase[];
 }
 
@@ -1262,7 +1262,7 @@ export type TestExpect = {
     end?: boolean;
   };
 
-/** hook 写法的一条测试：从写下的样子开始，一步执行一个 hook。只有一步的，可以直接写在测试上。 */
+/** 用事件处理函数写的，一条测试：从写下的样子开始，一步执行一个函数。只有一步的，可以直接写在测试上。 */
 export type HookTestCase = HookTestStart &
   ({ steps: HookTestStep[] } | (Omit<HookTestStep, "at"> & { steps?: never }));
 
@@ -1300,7 +1300,7 @@ interface HookTestStart {
   reveal?: Record<string, number>;
 }
 
-/** 测试的一步：执行一个 hook。只写 input、不写 hook 的，是 onUserSubmit。 */
+/** 测试的一步：执行一个事件处理函数。只写 input、不写 hook 的，是 onUserSubmit。 */
 export interface HookTestStep {
   hook?: Exclude<HookName, "onHongbaoOpen">;
   /** 谁提交的：同一个名字是同一个人 */

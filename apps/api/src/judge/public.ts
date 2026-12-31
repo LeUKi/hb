@@ -41,6 +41,7 @@ import {
   readSeed,
   textDigest,
 } from "./storage";
+import { nextHongbaoTimer } from "./timers";
 import { waitingWake } from "./wake";
 
 /** Over: ended, every share claimed, or its deadline passed. */
@@ -232,6 +233,22 @@ export async function backendJudge(env: ApiBindings, row: ActivityRow) {
   };
 }
 
+/**
+ * When it next runs by itself, for everyone: with hooks its own time only,
+ * never anybody's (docs/judge-hooks-design.md §5).
+ */
+async function nextRunOf(env: ApiBindings, row: ActivityRow, judge: JudgeRow) {
+  if (
+    activityStatus(row) !== "active" ||
+    judge.pausedAt !== null ||
+    judge.stoppedAt !== null
+  )
+    return null;
+  return judge.hooks === null
+    ? ((await waitingWake(env, row.id))?.dueAt ?? null)
+    : nextHongbaoTimer(env, row.id);
+}
+
 export async function publicJudge(
   env: ApiBindings,
   row: ActivityRow,
@@ -283,12 +300,9 @@ export async function publicJudge(
     );
   // Protocol 5: what the pool has left, and whether it is settling; and
   // when its wake() runs next (docs/judge-wake-design.md §2).
-  const [left, wake] =
+  const [left, nextRun] =
     judge.protocol >= LEDGER_PROTOCOL
-      ? await Promise.all([
-          ledgerPool(env, row.id),
-          activityStatus(row) === "active" ? waitingWake(env, row.id) : null,
-        ])
+      ? await Promise.all([ledgerPool(env, row.id), nextRunOf(env, row, judge)])
       : [null, null];
   const ledger =
     left === null
@@ -336,6 +350,6 @@ export async function publicJudge(
     // A 到点执行 that ended it writes the same reason (wake.ts).
     ...(row.endReason === "judge" ? { endedByCode: true as const } : {}),
     ...(notices > 0 ? { notices } : {}),
-    ...(wake ? { wakeAt: new Date(wake.dueAt).toISOString() } : {}),
+    ...(nextRun !== null ? { wakeAt: new Date(nextRun).toISOString() } : {}),
   };
 }

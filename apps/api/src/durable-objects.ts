@@ -129,18 +129,14 @@ import {
 } from "./judge/batch";
 import { admitCodeClaim } from "./judge/claims";
 import { isSettling, pendingTotal, settlingPaused } from "./judge/ledger";
+import type { WakeOutcome } from "./judge/run-outcome";
 import {
   type FetchRecord,
   type JudgeHooks,
   NetworkSession,
 } from "./judge/session";
 import { stopCodeActivity } from "./judge/stop";
-import {
-  runWake,
-  type WaitingWake,
-  type WakeOutcome,
-  waitingWake,
-} from "./judge/wake";
+import { runWake, type WaitingWake, waitingWake } from "./judge/wake";
 import { noticeJudgePaused, noticePayoutStuck } from "./notices/events";
 import { JudgeNoticesError } from "./notices/judge";
 import { sendSubmissionNotices } from "./notices/wake";
@@ -282,6 +278,11 @@ const WAKE_ACTIVITY = "wakeActivityId";
 const WAKE_FAILURES = "wakeFailures";
 /** One that may not run now is looked at again after this (§2.3). */
 const WAKE_AGAIN_MS = 60_000;
+/**
+ * With hooks several may be due before one submission: so many runs come
+ * first at most (docs/judge-hooks-design.md §5), 500 people's timers each.
+ */
+const WAKE_RUNS_FIRST = 20;
 /** The last look at one that waits, this long before the deadline. */
 const WAKE_LAST_LOOK_MS = 10_000;
 /** Those who came before its time and are still let in: waited for so long (§2.2). */
@@ -1518,18 +1519,21 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    * A submission that came at or after the time a 到点执行 waits for: that
    * runs first (docs/judge-wake-design.md §2.2). It could not: this one is
    * asked to come again, not kept waiting; it paused the 红包: this one is
-   * told so where it is judged.
+   * told so where it is judged. With hooks several may be due by then.
    */
   private async wakeFirst(id: string, arrivedAt: number) {
-    const wake = await this.wakeDue(id);
-    if (!wake || wake.dueAt > arrivedAt) return;
-    const { kind } = await this.wakeNow(id);
-    if (kind === "wait" || kind === "retry")
-      throw new ActivityError(
-        503,
-        "JUDGE_WAKING",
-        "时间到了，红包正在更新，请稍后再提交。",
-      );
+    for (let run = 0; run < WAKE_RUNS_FIRST; run += 1) {
+      const wake = await this.wakeDue(id);
+      if (!wake || wake.dueAt > arrivedAt) return;
+      const { kind } = await this.wakeNow(id);
+      if (kind === "wait" || kind === "retry")
+        throw new ActivityError(
+          503,
+          "JUDGE_WAKING",
+          "时间到了，红包正在更新，请稍后再提交。",
+        );
+      if (kind !== "ran") return;
+    }
   }
 
   /** Runs what is due, once for everyone who asks meanwhile. */

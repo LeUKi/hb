@@ -330,9 +330,9 @@ export const HOOK_NETWORK = Object.freeze({
 });
 
 export const HOOK_REASONS = Object.freeze({
-  ended: "fetch 只能在 hook 运行时用（跑完以后也不行）",
+  ended: "fetch 只能在事件处理函数运行时用（跑完以后也不行）",
   responseTooBig: `返回超过 ${kb(HOOK_NETWORK.responseBytes)}`,
-  notHere: "这个 hook 不能联网（network 里的 only 没有写它）",
+  notHere: "这个事件处理函数不能联网（network 里的 only 没有写它）",
 });
 
 /** Run while the 红包 is being opened, when it has no way out yet. */
@@ -356,12 +356,12 @@ export function readHookNetwork(value, hooks) {
     const { only: named, ...rest } = entry;
     const where = `network 第 ${index + 1} 个：only `;
     if (!Array.isArray(named) || named.length === 0)
-      problems.push(`${where}要是数组，写能用这个地址的 hook`);
+      problems.push(`${where}要是数组，写能用这个地址的事件处理函数`);
     else {
       const unknown = named.filter((name) => !hooks.includes(name));
       if (unknown.length > 0)
         problems.push(
-          `${where}里的 ${unknown.join("、")} 不是这份代码导出的 hook`,
+          `${where}里的 ${unknown.join("、")} 不是这份代码导出的事件处理函数`,
         );
       else if (named.includes(OPENING))
         problems.push(`${where}不能写 ${OPENING}：红包开放时不能联网`);

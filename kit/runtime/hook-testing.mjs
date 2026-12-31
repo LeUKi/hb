@@ -573,7 +573,7 @@ export function hookReminders({ hooks, network }, tests, bytes = 0) {
   );
   if (slow.length > 0)
     lines.push(
-      `${slow.join("、")} 能联网，所以提交要一个一个判定，人多时会排队。只有别的 hook 要联网的，在 network 那一项写 only，比如 only: ["onHongbaoEnd"]。`,
+      `${slow.join("、")} 能联网，所以提交要一个一个判定，人多时会排队。只有别的事件处理函数要联网的，在 network 那一项写 only，比如 only: ["onHongbaoEnd"]。`,
     );
   if (backend !== null && !names.includes("onHongbaoEnd"))
     lines.push(

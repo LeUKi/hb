@@ -26,20 +26,25 @@ import {
   wakeSeed,
   wakeTime,
 } from "../../../../kit/runtime/index.mjs";
-import { assertTakesClaims } from "../activities/claim-service";
-import { ActivityError } from "../activities/errors";
-import { databaseNow, refreshActivityLifecycle } from "../activities/lifecycle";
+import { databaseNow } from "../activities/lifecycle";
 import { activityStatus } from "../activities/service";
 import { type ActivityRow, findActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
-import { sendWakeNotices } from "../notices/wake";
 import { judgeUnitOf, minorFromJudge, wakeForJudge } from "../points/judge";
-import { readPlatformControls } from "../runtime/controls";
-import { inMaintenanceMode } from "../runtime/maintenance-mode";
 import { decryptString, encryptString } from "../security/crypto";
 import { SANDBOXES, stateOf } from "./claims";
+import { runDueHook } from "./hook-run";
 import { ledgerHongbao, ownData, pendingTotal, poolLeft } from "./ledger";
 import { declarationsFor, judgedParams } from "./params";
+import {
+  refused,
+  takesClaims,
+  told,
+  WAKE_RETRIES,
+  type WakeOutcome,
+  wakeData,
+  wakeFetches,
+} from "./run-outcome";
 import {
   NETWORK_WAIT_MS,
   WAKE_WAIT_MS,
@@ -51,51 +56,46 @@ import {
   codeOf,
   fetchesOf,
   findJudgeRow,
+  hooksOf,
   type JudgeRow,
   judgeData,
   networkOf,
   readSeed,
 } from "./storage";
+import { firstTimerSql } from "./timers";
 import { usageStatement } from "./usage";
 
-/** Timeouts past this many tries pause it (§2.4): five more are given. */
-const WAKE_RETRIES = 5;
-
-/** The time a 红包 waits for: its nth, due at. */
+/** The time a 红包 waits for: its nth, due at; `n` null with hooks. */
 export type WaitingWake = {
-  n: number;
+  n: number | null;
   dueAt: number;
   tries: number;
   deadline: number;
 };
 
 /**
- * How one attempt came out. `none`: nothing waits here any more (it ran, it
- * failed, the 红包 is over, paused or stopped). `early`: not due before
- * `at`. `wait`: the 红包 takes no claims now (§2.3), looked at again in a
- * minute. `retry`: not the code's fault, or a timeout with tries left
- * (§2.4). `paused`: this failure paused the 红包.
- */
-export type WakeOutcome =
-  | { kind: "none" }
-  | { kind: "early"; at: number }
-  | { kind: "wait" }
-  | { kind: "retry" }
-  | { kind: "paused" }
-  | { kind: "ran"; n: number; ended: boolean };
-
-/**
  * What waits in a 红包 that can still run it; null when nothing does: past
- * its deadline too, whether or not its end is written yet.
+ * its deadline too, whether or not its end is written yet. Written with
+ * hooks: the first of its 时间表, or, at once, whom its last run settled and
+ * who are not paid yet (hook-run.ts).
  */
-export function waitingWake(env: ApiBindings, activityId: string) {
-  return env.DB.prepare(`SELECT w.n, w.due_at AS dueAt, w.tries, a.deadline FROM judge_wakes w
-      JOIN activities a ON a.id = w.activity_id JOIN activity_code c ON c.activity_id = w.activity_id
-    WHERE w.activity_id = ? AND w.ran_at IS NULL AND w.failure IS NULL AND a.ended_at IS NULL
-      AND a.deadline > ? AND c.paused_at IS NULL AND c.stopped_at IS NULL`)
-    .bind(activityId, Date.now())
-    .first<WaitingWake>();
+export async function waitingWake(
+  env: ApiBindings,
+  activityId: string,
+): Promise<WaitingWake | null> {
+  const row =
+    await env.DB.prepare(`SELECT w.n, COALESCE(w.tries, 0) AS tries, a.deadline,
+        CASE WHEN c.settling_run IS NOT NULL THEN 0 WHEN c.hooks IS NOT NULL THEN ${firstTimerSql("a.id")} ELSE w.due_at END AS dueAt
+      FROM activities a JOIN activity_code c ON c.activity_id = a.id
+      LEFT JOIN judge_wakes w ON w.activity_id = a.id AND w.ran_at IS NULL AND w.failure IS NULL
+    WHERE a.id = ? AND a.ended_at IS NULL AND a.deadline > ? AND c.paused_at IS NULL AND c.stopped_at IS NULL`)
+      .bind(activityId, Date.now())
+      .first<Omit<WaitingWake, "dueAt"> & { dueAt: number | null }>();
+  return row && row.dueAt !== null ? { ...row, dueAt: row.dueAt } : null;
 }
+
+/** One that waits for a wake(). */
+type OwnWake = WaitingWake & { n: number };
 
 /** The nth is to run at `dueAt` (kit/runtime wakeTime): the row that waits. */
 export function wakeStatement(
@@ -107,13 +107,6 @@ export function wakeStatement(
     "INSERT INTO judge_wakes (activity_id, n, due_at, created_at) VALUES (?, ?, ?, ?)",
   ).bind(activityId, wake.n, wake.dueAt, wake.now);
 }
-
-/** Where a wake's own copy of the shared state is sealed, for the records. */
-export const wakeData = (activityId: string, n: number) =>
-  `${judgeData(activityId, "state")}:wake:${n}`;
-
-/** A wake's requests are sealed as a judgment's (fetchesOf), by this. */
-const wakeFetches = (n: number) => `wake:${n}`;
 
 type Player = {
   userId: string;
@@ -262,18 +255,6 @@ export async function wakesOf(
   );
 }
 
-/** Whether it takes claims now, whoever makes them (§2.3). */
-async function takesClaims(env: ApiBindings, activity: ActivityRow) {
-  if (inMaintenanceMode(env)) return false;
-  try {
-    await assertTakesClaims(env, activity, await readPlatformControls(env));
-    return true;
-  } catch (error) {
-    if (error instanceof ActivityError) return false;
-    throw error;
-  }
-}
-
 /**
  * 先公开几行 (§7.1): the rows shown from this wake on, never fewer than
  * before; undefined when it said nothing of them.
@@ -322,12 +303,6 @@ function answered(
   return { reading: { ...read, others } };
 }
 
-/** The database's own rules refused it: it will again, not a lost link. */
-const refused = (error: unknown) =>
-  /SQLITE_CONSTRAINT|SQLITE_TOOBIG|constraint failed|too big/i.test(
-    String(error),
-  );
-
 /**
  * wake() failed: a timeout moves to the next sandbox and is tried again,
  * WAKE_RETRIES times, as does one out of memory, which every 红包 of this
@@ -340,7 +315,7 @@ async function recordWakeFailure(
   env: ApiBindings,
   activity: ActivityRow,
   row: JudgeRow,
-  wake: WaitingWake,
+  wake: OwnWake,
   failure: {
     kind: "threw" | "timeout" | "invalid" | "memory";
     detail: string;
@@ -404,7 +379,7 @@ async function wakeStatements(
   input: {
     activity: ActivityRow;
     row: JudgeRow;
-    wake: WaitingWake;
+    wake: OwnWake;
     reading: WakeReading;
     /** The rows shown from here on (shownBy); as before when absent. */
     shown?: RevealedRows | null;
@@ -558,44 +533,6 @@ async function wakeStatements(
   return { statements, ended: ended !== null };
 }
 
-/** Whom the nth wake moved or spoke to, as written. */
-async function movedBy(env: ApiBindings, activityId: string, n: number) {
-  const rows = await env.DB.prepare(
-    "SELECT user_id AS userId FROM judge_wake_moves WHERE activity_id = ? AND n = ? ORDER BY position",
-  )
-    .bind(activityId, n)
-    .all<{ userId: string }>();
-  return rows.results.map((row) => row.userId);
-}
-
-/** Once written: its end, everyone's pages, then its 微通知 (§2.6, §4). */
-async function told(
-  env: ApiBindings,
-  activityId: string,
-  ran: { n: number; ended: boolean },
-  hooks: JudgeHooks,
-): Promise<WakeOutcome> {
-  if (ran.ended)
-    try {
-      await refreshActivityLifecycle(env, activityId);
-    } catch {
-      // The end is written: the rest of 结算中 is the 5-minute sweep's too.
-      console.error("activity_wake_settle_failed", { activityId });
-    } finally {
-      hooks.ended?.();
-    }
-  hooks.woke?.();
-  const moved = await movedBy(env, activityId, ran.n).catch(() => []);
-  if (moved.length > 0) hooks.moved?.(moved);
-  try {
-    await sendWakeNotices(env, activityId, ran.n);
-  } catch {
-    // Left untold (notified_at): the cron's to make good.
-    console.error("activity_wake_notices_failed", { activityId, n: ran.n });
-  }
-  return { kind: "ran", ...ran };
-}
-
 /**
  * Runs the wake this 红包 waits for, if it is due and may run now, and
  * writes what it answered. In the 红包's line (its Durable Object), never
@@ -608,24 +545,29 @@ export async function runWake(
   activityId: string,
   hooks: JudgeHooks = {},
 ): Promise<WakeOutcome> {
-  const [activity, row, wake] = await Promise.all([
+  const [activity, row, waiting] = await Promise.all([
     findActivity(env, activityId),
     findJudgeRow(env, activityId),
     waitingWake(env, activityId),
   ]);
   if (
     !activity ||
-    !wake ||
+    !waiting ||
     !row?.seedCiphertext ||
     row.protocol < LEDGER_PROTOCOL ||
     activityStatus(activity) !== "active"
   )
     return { kind: "none" };
-  if (Date.now() < wake.dueAt) return { kind: "early", at: wake.dueAt };
+  if (Date.now() < waiting.dueAt) return { kind: "early", at: waiting.dueAt };
   if (!(await takesClaims(env, activity))) return { kind: "wait" };
+  const opened = hooksOf(row);
+  if (opened) return runDueHook(env, { activity, row, opened }, hooks);
   const network = networkOf(row);
   const online = network ? hooks.network : undefined;
   if (network && !online) return { kind: "retry" };
+  const { n } = waiting;
+  if (n === null) return { kind: "none" };
+  const wake = { ...waiting, n };
 
   const [facts, remaining, pending, players, state, code, secret, params] =
     await Promise.all([

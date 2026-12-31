@@ -560,7 +560,9 @@ async function judgmentsBatch(env: ApiBindings, rows: ClaimActivityRow[]) {
             ORDER BY t.n DESC LIMIT 1))
         ORDER BY place DESC, woke DESC LIMIT 1), j.message) AS message, j.note, j.asked_minor AS asked, j.attempt,
       NOT EXISTS(SELECT 1 FROM code_judgment_moves m WHERE m.activity_id = p.activity_id AND m.user_id = p.user_id
-        AND m.created_at = p.settled_at AND m.settles = 1) AS atEnd, e.ciphertext
+        AND m.created_at = p.settled_at AND m.settles = 1)
+        AND NOT EXISTS(SELECT 1 FROM judge_wake_moves t WHERE t.activity_id = p.activity_id AND t.user_id = p.user_id
+          AND t.created_at = p.settled_at AND t.settles = 1) AS atEnd, e.ciphertext
     FROM code_judge_people p
     JOIN code_judgments j ON j.activity_id = p.activity_id AND j.user_id = p.user_id AND j.attempt = p.judged - 1
     JOIN attempt_events e ON e.submission_row_id = j.submission_row_id

@@ -18,13 +18,13 @@ let random = null;
 let sink = null;
 
 function notYet(what) {
-  throw new Error(`${what} 只能在 hook 里用`);
+  throw new Error(`${what} 只能在事件处理函数里用`);
 }
 
 class JudgeDate extends RealDate {
   constructor(...args) {
     if (args.length === 0 && pinned === null)
-      throw new Error("new Date() 只能在 hook 里用");
+      throw new Error("new Date() 只能在事件处理函数里用");
     if (args.length > 0) super(...args);
     else super(pinned);
   }

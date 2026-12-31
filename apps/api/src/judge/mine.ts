@@ -82,9 +82,9 @@ export async function myJudgments(
         UNION ALL
         SELECT * FROM (SELECT 'wake-' || m.n, ${WAKE_POSITION}, m.created_at, NULL,
           m.n, NULL, NULL, NULL, m.message, NULL, NULL,
-          m.before_minor, m.after_minor, 0
+          m.before_minor, m.after_minor, m.settles
         FROM judge_wake_moves m
-        WHERE m.activity_id = ?1 AND m.user_id = ?2 AND (m.after_minor <> m.before_minor OR m.message IS NOT NULL)
+        WHERE m.activity_id = ?1 AND m.user_id = ?2 AND (m.after_minor <> m.before_minor OR m.message IS NOT NULL OR m.settles = 1)
           AND (m.created_at, ${WAKE_POSITION}, 'wake-' || m.n) < (?3, ?4, ?5)
         ORDER BY m.n DESC LIMIT ?6)
       ) WHERE (at, position, rowId) < (?3, ?4, ?5)
@@ -122,7 +122,7 @@ export async function myJudgments(
       `SELECT (SELECT COALESCE(MAX(attempt) + 1, 0) FROM code_judgments WHERE activity_id = ?1 AND user_id = ?2) AS attempts,
         (SELECT COUNT(*) FROM code_judgment_moves WHERE activity_id = ?1 AND user_id = ?2 AND position > 0)
           + (SELECT COUNT(*) FROM judge_wake_moves WHERE activity_id = ?1 AND user_id = ?2
-            AND (after_minor <> before_minor OR message IS NOT NULL)) AS moves`,
+            AND (after_minor <> before_minor OR message IS NOT NULL OR settles = 1)) AS moves`,
     )
       .bind(activityId, userId)
       .first<{ attempts: number; moves: number }>(),
@@ -163,7 +163,9 @@ export async function myJudgments(
           at,
           wake: true,
           ...(row.message ? { message: row.message } : {}),
-          ...(row.moveBefore !== row.moveAfter ? moved : {}),
+          ...(row.moveBefore !== row.moveAfter || row.moveSettles === 1
+            ? moved
+            : {}),
         };
       const attempt = (row.attempt ?? 0) + 1;
       if (row.byName !== null && moved)

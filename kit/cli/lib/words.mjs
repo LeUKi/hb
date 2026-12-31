@@ -76,7 +76,7 @@ export const hookSlowMs = (hook) =>
 export const SLOW_NOTE = `标“慢”的判定超过 ${SLOW_MS} 毫秒：线上每次判定只有 ${SLOW_MS} 毫秒 CPU，可能超时`;
 export const SLOW_WAKE_NOTE = `标“慢”的定时更新超过 ${WAKE_SLOW_MS} 毫秒：线上每次只有 ${WAKE_SLOW_MS} 毫秒 CPU，可能超时`;
 
-export const SLOW_HOOK_NOTE = `标“慢”的超过了线上给的 CPU 时间，可能超时：提交的 hook 每次 ${SLOW_MS} 毫秒，别的 ${WAKE_SLOW_MS} 毫秒`;
+export const SLOW_HOOK_NOTE = `标“慢”的超过了线上给的 CPU 时间，可能超时：处理提交的函数每次 ${SLOW_MS} 毫秒，别的 ${WAKE_SLOW_MS} 毫秒`;
 
 /**
  * judge.js's top level, when it is slow: the site imports judge.js inside

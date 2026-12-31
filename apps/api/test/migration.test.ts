@@ -1558,6 +1558,7 @@ it("0049 keeps a 代码判定红包's code and its 用量 as they were, with no 
     // 0103: 新写法 (judge-hooks §3, §6).
     hooks: null,
     run_bytes: 0,
+    settling_run: null,
   });
   expect(await db.prepare("SELECT * FROM judge_usage").first()).toEqual({
     ...usage,
@@ -1663,6 +1664,7 @@ it("0051 keeps a third-protocol 判定器, its 红包, judgments and 用量 as t
       // 0103: 新写法 (judge-hooks §3, §6).
       hooks: null,
       run_bytes: 0,
+      settling_run: null,
     },
     // 0056: 撤回 (judge-square §17).
     version: { ...kept.version, withdrawn_at: null },

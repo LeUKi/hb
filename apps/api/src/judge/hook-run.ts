@@ -1,0 +1,848 @@
+// A run of a 红包 written with hooks that nobody submitted for (docs/judge-
+// hooks-design.md §6): what is due in its 时间表. In the 红包's line (its
+// Durable Object) as wake()'s is, never beside a judgment, over the kit's own
+// scenario (hook-room.ts). It goes in whole, in one batch: the run's row,
+// each one it named, the money moved, the times to come; whoever it settled
+// is then paid a page at a time (ledger.ts settleRun), before anything else.
+import type { HookName, Json } from "../../../../kit/judge";
+import {
+  advanceHook,
+  aloneInput,
+  type HookPerson,
+  type HookReading,
+  type HookTimer,
+  hookAnswerProblem,
+  hookPlayer,
+  hookSeeds,
+  nextTimer,
+  readHookAnswer,
+} from "../../../../kit/runtime/index.mjs";
+import { databaseNow } from "../activities/lifecycle";
+import type { ActivityRow } from "../activities/storage";
+import type { ApiBindings } from "../env";
+import { decryptString, encryptString } from "../security/crypto";
+import { failureKind, SANDBOXES, stateOf } from "./claims";
+import {
+  type HookRoom,
+  hongbaoRecord,
+  hookRoom,
+  minorOf,
+  readyFor,
+  sameJson,
+  seat,
+  timerChanges,
+  tooLarge,
+  writeRecord,
+} from "./hook-room";
+import {
+  ledgerClaimsOf,
+  ownData,
+  pendingTotal,
+  poolLeft,
+  settleRun,
+  toldBy,
+} from "./ledger";
+import { judgedParams } from "./params";
+import {
+  refused,
+  told,
+  WAKE_RETRIES,
+  type WakeOutcome,
+  wakeData,
+  wakeFetches,
+} from "./run-outcome";
+import {
+  hookInJudge,
+  NETWORK_WAIT_MS,
+  WAKE_WAIT_MS,
+  warmJudge,
+} from "./sandbox";
+import type { FetchRecord, JudgeHooks } from "./session";
+import {
+  codeOf,
+  type JudgeRow,
+  judgeData,
+  type OpenedHooks,
+  readSeed,
+} from "./storage";
+import { timerStatements } from "./timers";
+import { usageStatement } from "./usage";
+
+/** The 红包 a hook runs for, as it was just read. */
+export type HookedHongbao = {
+  activity: ActivityRow;
+  row: JudgeRow;
+  opened: OpenedHooks;
+};
+
+/** The hooks that run by themselves, everyone who takes part given to them. */
+type AloneHook = Extract<HookName, "onUserTimer" | "onHongbaoTimer">;
+
+/** A row of the 时间表 that is due. */
+type DueRow = {
+  userId: string;
+  kind: "hongbao" | "user";
+  key: string;
+  dueAt: number;
+  tries: number;
+};
+
+/** What a run weighs at least (§6), and what each one it writes to adds. */
+const RUN_FLOOR = 1024;
+const PERSON_FLOOR = 100;
+
+/** One bound list's size at most: D1 takes 2 MB. */
+const LIST_BYTES = 1024 * 1024;
+
+const encoder = new TextEncoder();
+const weigh = (text: string | null) =>
+  text === null ? 0 : encoder.encode(text).length;
+
+/** `items` as JSON lists, none larger than LIST_BYTES (but for one item's). */
+function listsOf(items: unknown[]) {
+  const lists: string[] = [];
+  let list: string[] = [];
+  let size = 0;
+  for (const item of items) {
+    const text = JSON.stringify(item);
+    const bytes = weigh(text) + 1;
+    if (list.length > 0 && size + bytes > LIST_BYTES) {
+      lists.push(`[${list.join(",")}]`);
+      list = [];
+      size = 0;
+    }
+    list.push(text);
+    size += bytes;
+  }
+  if (list.length > 0) lists.push(`[${list.join(",")}]`);
+  return lists;
+}
+
+/**
+ * Everyone taking part and not settled, in the order they joined, as at
+ * their last submission, seated in the room.
+ */
+async function seatEveryone(
+  env: ApiBindings,
+  room: HookRoom,
+  activityId: string,
+) {
+  const { results } = await env.DB.prepare(`SELECT f.user_id AS userId,
+      u.external_id AS externalId, j.username, j.display_name AS name, j.avatar_url AS avatar, j.level,
+      p.judged AS attempts, p.pending_minor AS pending, p.own_state_ciphertext AS ownState
+    FROM code_judgments f JOIN code_judge_people p ON p.activity_id = f.activity_id AND p.user_id = f.user_id
+    JOIN users u ON u.id = f.user_id
+    JOIN code_judgments j ON j.activity_id = f.activity_id AND j.user_id = f.user_id AND j.attempt = p.judged - 1
+    WHERE f.activity_id = ? AND f.attempt = 0 AND p.settled_at IS NULL ORDER BY f.sequence`)
+    .bind(activityId)
+    .all<{
+      userId: string;
+      externalId: string;
+      username: string;
+      name: string | null;
+      avatar: string | null;
+      level: number | null;
+      attempts: number;
+      pending: number;
+      ownState: string | null;
+    }>();
+  const states = await Promise.all(
+    results.map(async ({ userId, ownState }) =>
+      ownState === null
+        ? null
+        : (JSON.parse(
+            await decryptString(
+              ownState,
+              env,
+              ownData(activityId, userId, "state"),
+            ),
+          ) as Json),
+    ),
+  );
+  for (const [index, person] of results.entries())
+    seat(room, {
+      userId: person.userId,
+      externalId: person.externalId,
+      pending: person.pending,
+      settled: false,
+      attempts: person.attempts,
+      state: states[index] ?? null,
+      user: {
+        username: person.username,
+        name: person.name ?? person.username,
+        avatar: person.avatar,
+        level: person.level as HookPerson["user"]["level"],
+      },
+    });
+}
+
+/**
+ * Those an answer names who are not in the room: seated as settled when they
+ * are, so it is told why they may not be written to.
+ */
+async function seatSettled(
+  env: ApiBindings,
+  room: HookRoom,
+  activityId: string,
+  reading: HookReading,
+) {
+  const missing = reading.others.flatMap(({ id }) =>
+    room.scenario.people.has(id) ? [] : [String(id)],
+  );
+  if (missing.length === 0) return;
+  const { results } =
+    await env.DB.prepare(`SELECT u.id AS userId, u.external_id AS externalId
+      FROM users u JOIN code_judge_people p ON p.activity_id = ? AND p.user_id = u.id
+      WHERE u.external_id IN (SELECT value FROM json_each(?)) AND p.settled_at IS NOT NULL`)
+      .bind(activityId, JSON.stringify(missing))
+      .all<{ userId: string; externalId: string }>();
+  for (const person of results)
+    seat(room, { ...person, pending: 0, settled: true });
+}
+
+/** One run about to be made: the hook, when it was due, and what it is told of. */
+type Alone = {
+  hook: AloneHook;
+  dueAt: number;
+  /** The rows of the 时间表 it is about: gone once it is written. */
+  rows: DueRow[];
+  /** What its hook is told besides (kit/judge.d.ts). */
+  more: Record<string, unknown>;
+  /** The same as the records keep it. */
+  record: Record<string, unknown>;
+};
+
+/**
+ * What is due at `now`: people's timers and the 红包's own by the time each
+ * waits for, people's first when it is the same (kit/runtime nextTimer).
+ */
+async function dueNow(
+  env: ApiBindings,
+  { scenario, userOf }: HookRoom,
+  activityId: string,
+  now: number,
+): Promise<Alone | null> {
+  const { results } =
+    await env.DB.prepare(`SELECT user_id AS userId, kind, key, due_at AS dueAt, tries FROM judge_timers
+      WHERE activity_id = ? AND enabled = 1 AND kind <> 'reminder' AND due_at <= ? ORDER BY due_at, key`)
+      .bind(activityId, now)
+      .all<DueRow>();
+  const theirs = new Map<string, DueRow[]>();
+  scenario.timer = null;
+  for (const timer of results)
+    if (timer.kind === "hongbao") scenario.timer = timer.dueAt;
+    else theirs.set(timer.userId, [...(theirs.get(timer.userId) ?? []), timer]);
+  for (const [id, userId] of userOf) {
+    const person = scenario.people.get(id);
+    const due = theirs.get(userId);
+    if (person && due)
+      person.timers = due.map(({ key, dueAt }) => ({ key, at: dueAt }));
+  }
+  const next = nextTimer(scenario, now);
+  if (!next) return null;
+  if (next.hook === "onHongbaoTimer")
+    return {
+      hook: next.hook,
+      dueAt: next.at,
+      rows: results.filter(({ kind }) => kind === "hongbao"),
+      more: {},
+      record: {},
+    };
+  return {
+    hook: next.hook,
+    dueAt: next.at,
+    rows: next.due.flatMap(
+      ({ person }) => theirs.get(userOf.get(person.user.id) ?? "") ?? [],
+    ),
+    more: {
+      timers: next.due.map(({ person, due }) => ({
+        player: hookPlayer(person),
+        due: due.map((timer: HookTimer) => ({ ...timer })),
+      })),
+    },
+    record: {
+      due: next.due.map(({ person, due }) => ({
+        id: person.user.id,
+        keys: due.map(({ key }) => key),
+      })),
+    },
+  };
+}
+
+/** The rows of the 时间表 as one bound list. */
+const rowKeys = (rows: DueRow[]) =>
+  JSON.stringify(rows.map(({ userId, kind, key }) => [userId, kind, key]));
+const IN_ROWS = `(user_id, kind, key) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'),
+  json_extract(value, '$[2]') FROM json_each(?2))`;
+
+/**
+ * It failed: as wake() does (wake.ts recordWakeFailure). A timeout, one out of
+ * memory, and one that had gone online or whose answer the database refused
+ * (`again`) are tried again, WAKE_RETRIES times; the last of them, a throw or
+ * an answer that is not one pauses the 红包. Each is kept, for its sender.
+ */
+async function recordRunFailure(
+  env: ApiBindings,
+  { activity, row }: HookedHongbao,
+  run: Alone,
+  failure: {
+    kind: "threw" | "timeout" | "invalid" | "memory";
+    detail: string;
+    hung: boolean;
+    now: number;
+    again?: boolean;
+    /** 联网: the requests it sent out. */
+    fetches: number;
+    networked: boolean;
+  },
+): Promise<WakeOutcome> {
+  const timeout = failure.kind === "timeout";
+  const full = failure.kind === "memory";
+  // As recordFailure (claims.ts): one the runtime cut short holds nothing.
+  const moves = full || (timeout && !failure.hung);
+  const tries = Math.max(0, ...run.rows.map((timer) => timer.tries));
+  const pauses = !(timeout || full || failure.again) || tries >= WAKE_RETRIES;
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE judge_timers SET tries = tries + 1 WHERE activity_id = ?1 AND ${IN_ROWS}`,
+    ).bind(activity.id, rowKeys(run.rows)),
+    env.DB.prepare(`INSERT INTO judge_run_failures (id, activity_id, hook, kind, detail, paused, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(
+      crypto.randomUUID(),
+      activity.id,
+      run.hook,
+      failure.kind,
+      failure.detail.slice(0, 500),
+      Number(pauses),
+      failure.now,
+    ),
+    env.DB.prepare(`UPDATE activity_code SET
+      paused_at = CASE WHEN paused_at IS NULL AND ? THEN ${databaseNow} ELSE paused_at END,
+      sandbox = CASE WHEN ? THEN (sandbox + 1) % ? ELSE sandbox END, updated_at = ${databaseNow}
+      WHERE activity_id = ?`).bind(
+      Number(pauses),
+      Number(moves),
+      SANDBOXES,
+      activity.id,
+    ),
+    usageStatement(env, {
+      now: failure.now,
+      fingerprint: row.fingerprint,
+      fresh: row.sandbox,
+      protocol: row.protocol,
+      networked: failure.networked,
+      userId: activity.authorId,
+      activityId: activity.id,
+      tries: 1,
+      timeouts: Number(timeout),
+      switches: Number(moves && timeout),
+      fetches: failure.fetches,
+    }),
+  ]);
+  return { kind: pauses ? "paused" : "retry" };
+}
+
+/**
+ * What a run writes, in the order the guards ask for, once advanceHook moved
+ * the room on by its answer. People go in as lists: 500 of them are as many
+ * statements as one. Whom it settles is noted (settling_run), and paid after.
+ */
+async function runStatements(
+  env: ApiBindings,
+  { activity, row }: HookedHongbao,
+  room: HookRoom,
+  run: Alone,
+  input: {
+    n: number;
+    reading: HookReading;
+    now: number;
+    judgedBefore: number;
+    fetches: FetchRecord[];
+    networked: boolean;
+  },
+) {
+  const { scenario, unit, userOf } = room;
+  const { n, reading, now, fetches } = input;
+  const activityId = activity.id;
+  const written = reading.others;
+  // As the code was given them, before its answer moves on.
+  const states = written.map(
+    ({ id }) => scenario.people.get(id)?.state ?? null,
+  );
+  const state = scenario.state;
+  const { moves, ended } = advanceHook(scenario, run.hook, reading, {
+    at: now,
+  });
+  const same = !reading.state.keep && sameJson(reading.state.value, state);
+  const stateText =
+    reading.state.keep || same ? null : JSON.stringify(reading.state.value);
+  const view = reading.view.keep ? null : reading.view;
+  const viewText = view ? JSON.stringify(view.value) : null;
+  const key = String(n);
+  const people = await Promise.all(
+    written.map(async (write, index) => {
+      const move = moves[index];
+      const userId = userOf.get(write.id);
+      if (!move || !userId) throw new Error("A named one has no part");
+      // The database counts a text up to its first NUL: none is kept.
+      const message = write.message?.replaceAll("\0", "") || null;
+      const seal = (value: unknown, part: "state" | "view") =>
+        encryptString(
+          JSON.stringify(value),
+          env,
+          ownData(activityId, userId, part),
+        );
+      const [notice, toldLast] = toldBy(
+        { notify: write.notify && message !== null, last: write.last },
+        key,
+      );
+      return {
+        userId,
+        settle: write.settle,
+        notify: write.notify && message !== null,
+        move: [
+          index,
+          userId,
+          minorOf(write.add, unit),
+          minorOf(move.before, unit),
+          minorOf(move.after, unit),
+          Number(write.settle),
+          message,
+          Number(write.notify && message !== null),
+          Number(write.last),
+        ],
+        // Only what it wrote is in it: the rest stays as it was.
+        own: {
+          user: userId,
+          ...(write.state.keep ||
+          sameJson(write.state.value, states[index] ?? null)
+            ? {}
+            : { state: await seal(write.state.value, "state") }),
+          ...(write.view.keep
+            ? {}
+            : {
+                view:
+                  write.view.value === null
+                    ? null
+                    : await seal(write.view.value, "view"),
+              }),
+          ...(write.param.keep ? {} : { link: write.param.value }),
+          ...(notice === null ? {} : { notice }),
+          ...(toldLast === null ? {} : { last: toldLast }),
+        },
+        record: {
+          id: write.id,
+          ...writeRecord(write, unit, states[index] ?? null, move),
+        },
+        announce: write.announce,
+      };
+    }),
+  );
+  const [stateCiphertext, runState, fetchesCiphertext, ledgerCiphertext] =
+    await Promise.all([
+      stateText === null
+        ? null
+        : encryptString(stateText, env, judgeData(activityId, "state")),
+      stateText === null
+        ? null
+        : encryptString(stateText, env, wakeData(activityId, n)),
+      fetches.length === 0
+        ? null
+        : encryptString(
+            JSON.stringify(fetches),
+            env,
+            `${judgeData(activityId, "fetches")}:${wakeFetches(n)}`,
+          ),
+      encryptString(
+        JSON.stringify({
+          ...run.record,
+          players: people.map(({ record }) => record),
+          ...hongbaoRecord(reading),
+          ...(same ? { sameState: true } : {}),
+        }),
+        env,
+        `${judgeData(activityId, "ledger")}:${wakeFetches(n)}`,
+      ),
+    ]);
+  const moveLists = listsOf(people.map(({ move }) => move));
+  const ownLists = listsOf(
+    people.flatMap(({ own }) => (Object.keys(own).length > 1 ? [own] : [])),
+  );
+  const bytes =
+    Math.max(
+      RUN_FLOOR,
+      [runState, viewText, fetchesCiphertext, ledgerCiphertext].reduce(
+        (sum, text) => sum + weigh(text),
+        0,
+      ),
+    ) +
+    Math.max(
+      PERSON_FLOOR * people.length,
+      moveLists.reduce((sum, list) => sum + weigh(list), 0),
+    );
+  const over = ended === "judge" || ended === "empty";
+  const settles = !over && people.some(({ settle }) => settle);
+  const changes = timerChanges(room, reading);
+  const movePeople = (way: "<" | ">") =>
+    env.DB.prepare(`UPDATE code_judge_people SET pending_minor = m.after_minor FROM judge_wake_moves m
+      WHERE m.activity_id = ?1 AND m.n = ?2 AND m.after_minor ${way} m.before_minor
+        AND code_judge_people.activity_id = ?1 AND code_judge_people.user_id = m.user_id`).bind(
+      activityId,
+      n,
+    );
+  const statements = [
+    // Ran already (a run whose answer was lost): the guard refuses it all.
+    env.DB.prepare(`INSERT INTO judge_wakes (activity_id, n, hook, due_at, created_at, ran_at, judged_before, title,
+        state_ciphertext, view, notices, reveal, ends, fetches_ciphertext, ledger_ciphertext, bytes, notified_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`).bind(
+      activityId,
+      n,
+      run.hook,
+      run.dueAt,
+      now,
+      input.judgedBefore,
+      activity.title,
+      runState,
+      viewText,
+      reading.notices,
+      reading.reveal === null ? null : JSON.stringify(reading.reveal),
+      Number(reading.end),
+      fetchesCiphertext,
+      ledgerCiphertext,
+      bytes,
+      people.some(({ notify }) => notify) ? null : now,
+    ),
+    ...moveLists.map((list) =>
+      env.DB.prepare(`INSERT INTO judge_wake_moves
+        (activity_id, n, position, user_id, add_minor, before_minor, after_minor, settles, message, notify, last, created_at)
+        SELECT ?1, ?2, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+          json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'),
+          json_extract(value, '$[7]'), json_extract(value, '$[8]'), ?3 FROM json_each(?4)`).bind(
+        activityId,
+        n,
+        now,
+        list,
+      ),
+    ),
+    // What is taken off first, so a pool with nothing left can still be
+    // shared out anew.
+    ...(moveLists.length > 0 ? [movePeople("<"), movePeople(">")] : []),
+    ...ownLists.map((list) =>
+      env.DB.prepare(`UPDATE code_judge_people SET
+        own_state_ciphertext = CASE WHEN json_type(own.value, '$.state') IS NULL THEN own_state_ciphertext ELSE json_extract(own.value, '$.state') END,
+        own_view_ciphertext = CASE WHEN json_type(own.value, '$.view') IS NULL THEN own_view_ciphertext ELSE json_extract(own.value, '$.view') END,
+        link = CASE WHEN json_type(own.value, '$.link') IS NULL THEN link ELSE json_extract(own.value, '$.link') END,
+        notice = COALESCE(json_extract(own.value, '$.notice'), notice),
+        told_last = COALESCE(json_extract(own.value, '$.last'), told_last)
+      FROM json_each(?2) own
+      WHERE code_judge_people.activity_id = ?1 AND code_judge_people.user_id = json_extract(own.value, '$.user')`).bind(
+        activityId,
+        list,
+      ),
+    ),
+    env.DB.prepare(`UPDATE activity_code SET
+      state_ciphertext = CASE WHEN ?1 THEN state_ciphertext ELSE ?2 END,
+      view_summary = CASE WHEN ?3 THEN view_summary ELSE ?4 END,
+      view_data = CASE WHEN ?3 THEN view_data ELSE ?5 END,
+      view_at = CASE WHEN ?3 THEN view_at ELSE ?6 END,
+      notices = COALESCE(?7, notices), params_shown = COALESCE(?9, params_shown), run_bytes = run_bytes + ?10,
+      ${settles ? `settling_run = ${n}, ` : ""}updated_at = ${databaseNow}
+      WHERE activity_id = ?8`).bind(
+      Number(stateText === null),
+      stateCiphertext,
+      Number(view === null),
+      view?.value?.summary ?? null,
+      view?.value?.data === undefined ? null : JSON.stringify(view.value.data),
+      now,
+      reading.notices,
+      activityId,
+      reading.reveal === null ? null : JSON.stringify(scenario.shown),
+      bytes,
+    ),
+    // 动态: the last line plus one, as its guard reads it.
+    ...people.flatMap(({ userId, announce }) =>
+      announce === undefined
+        ? []
+        : [
+            env.DB.prepare(`INSERT INTO activity_announcements
+              (activity_id, n, user_id, run_n, text, created_at)
+              VALUES (?1, (SELECT COALESCE(MAX(n) + 1, 0) FROM activity_announcements WHERE activity_id = ?1), ?2, ?3, ?4, ?5)`).bind(
+              activityId,
+              userId,
+              n,
+              announce,
+              now,
+            ),
+          ],
+    ),
+    usageStatement(env, {
+      now,
+      fingerprint: row.fingerprint,
+      fresh: row.sandbox,
+      protocol: row.protocol,
+      networked: input.networked,
+      userId: activity.authorId,
+      activityId,
+      tries: 1,
+      fetches: fetches.length,
+    }),
+    // What it was told of is due no more; then what it set.
+    ...(run.rows.length > 0
+      ? [
+          env.DB.prepare(
+            `DELETE FROM judge_timers WHERE activity_id = ?1 AND ${IN_ROWS}`,
+          ).bind(activityId, rowKeys(run.rows)),
+        ]
+      : []),
+    ...(changes ? timerStatements(env, activityId, changes, now) : []),
+    // It ended the 红包: the end, last; everyone settles as 结算中.
+    ...(over
+      ? [
+          env.DB.prepare(`UPDATE activities SET ended_at = ${databaseNow}, end_reason = ?, version = version + 1,
+            updated_at = ${databaseNow} WHERE id = ? AND ended_at IS NULL`).bind(
+            ended === "judge" ? "judge" : "exhausted",
+            activityId,
+          ),
+        ]
+      : []),
+  ];
+  return { statements, ended: over, settles };
+}
+
+/**
+ * Pays whom the nth run settled, then tells of it all. Not all of them paid
+ * yet: gone on with first of all as it is looked at again (waitingWake), at
+ * once when it is only that there are many.
+ */
+async function settleAndTell(
+  env: ApiBindings,
+  activity: ActivityRow,
+  { n, ended, settles }: { n: number; ended: boolean; settles: boolean },
+  hooks: JudgeHooks,
+): Promise<WakeOutcome> {
+  if (settles)
+    try {
+      const { left, pointsIds } = await settleRun(env, activity, n);
+      if (pointsIds.length > 0) hooks.paid?.(pointsIds);
+      if (left === "waits") return { kind: "wait" };
+      if (left === "some") return { kind: "ran", n, ended };
+    } catch (error) {
+      console.error("activity_run_settle_failed", {
+        activityId: activity.id,
+        n,
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      return { kind: "retry" };
+    }
+  return told(env, activity.id, { n, ended }, hooks);
+}
+
+/**
+ * Runs what is due in a 红包's 时间表 (runWake, which looked whether it may
+ * run now), one hook once: what is still due after it runs next, at once.
+ * Throws only when it could not even be looked at.
+ */
+export async function runDueHook(
+  env: ApiBindings,
+  hongbao: HookedHongbao,
+  hooks: JudgeHooks,
+): Promise<WakeOutcome> {
+  const { activity, row, opened } = hongbao;
+  const activityId = activity.id;
+  if (row.settlingRun !== null)
+    return settleAndTell(
+      env,
+      activity,
+      { n: row.settlingRun, ended: false, settles: true },
+      hooks,
+    );
+  const last = await env.DB.prepare(`SELECT
+      COALESCE((SELECT created_at FROM activity_raises WHERE activity_id = ?1 ORDER BY seq DESC LIMIT 1), 0) AS raisedAt,
+      COALESCE((SELECT judged_at FROM code_judgments WHERE activity_id = ?1 ORDER BY sequence DESC LIMIT 1), 0) AS judgedAt,
+      COALESCE((SELECT ran_at FROM judge_wakes WHERE activity_id = ?1 ORDER BY n DESC LIMIT 1), 0) AS ranAt,
+      COALESCE((SELECT MAX(n) FROM judge_wakes WHERE activity_id = ?1), 0) AS runs,
+      COALESCE((SELECT MAX(sequence) + 1 FROM code_judgments WHERE activity_id = ?1), 0) AS judged`)
+    .bind(activityId)
+    .first<{
+      raisedAt: number;
+      judgedAt: number;
+      ranAt: number;
+      runs: number;
+      judged: number;
+    }>();
+  if (!last) throw new Error("A 红包 has no last run to read");
+  const now = Math.max(Date.now(), last.raisedAt, last.judgedAt, last.ranAt);
+  if (now >= (activity.deadline ?? 0)) return { kind: "none" };
+  const [left, pending, state, code, secret, params, claims] =
+    await Promise.all([
+      poolLeft(env, activity),
+      pendingTotal(env, activityId),
+      stateOf(env, row),
+      codeOf(env, row),
+      readSeed(env, row),
+      judgedParams(env, row),
+      ledgerClaimsOf(env, activityId),
+    ]);
+  if (left === null) throw new Error("A 红包's run is missing its pool");
+  const room = hookRoom({
+    ...hongbao,
+    secret,
+    params,
+    state: state as Json,
+    left,
+    pending,
+    claims,
+    runs: last.runs,
+  });
+  const { scenario, unit } = room;
+  await seatEveryone(env, room, activityId);
+  const run = await dueNow(env, room, activityId, now);
+  if (!run) return { kind: "none" };
+  const { hook } = run;
+
+  const network = opened.network?.[hook] ?? null;
+  const online = network ? hooks.network : undefined;
+  if (network && !online) return { kind: "retry" };
+  const sandbox = {
+    code,
+    fingerprint: row.fingerprint,
+    fresh: row.sandbox,
+    protocol: row.protocol,
+    ...(network && online
+      ? {
+          network: {
+            mode: "live" as const,
+            list: network,
+            activityId,
+            outbound: online.outbound(activityId, network),
+          },
+        }
+      : opened.network
+        ? { network: { mode: "none" as const, elsewhere: true as const } }
+        : {}),
+  };
+  const seeds = hookSeeds(scenario, hook);
+  const asked = aloneInput(scenario, hook, { now, ...run.more });
+  await warmJudge(env, { ...sandbox, hooks: true });
+  const session = online?.start();
+  let fetches: FetchRecord[] = [];
+  let outcome: Awaited<ReturnType<typeof hookInJudge>>;
+  try {
+    outcome = await hookInJudge(
+      env,
+      {
+        ...sandbox,
+        ...(session
+          ? { timer: session.deadline(WAKE_WAIT_MS, NETWORK_WAIT_MS) }
+          : {}),
+      },
+      { name: hook, input: asked, seeds },
+    );
+    if (session) fetches = await session.close();
+  } finally {
+    online?.end();
+  }
+  // The gateway failed on one of its requests: it counts for nothing.
+  if (session?.broken) return { kind: "retry" };
+  if (
+    "failure" in outcome &&
+    (outcome.failure === "unavailable" || outcome.failure === "load")
+  )
+    return { kind: "retry" };
+  const failing = async (
+    failure: Pick<
+      Parameters<typeof recordRunFailure>[3],
+      "kind" | "detail" | "hung" | "again"
+    >,
+  ) => {
+    const failed = await recordRunFailure(env, hongbao, run, {
+      again: fetches.length > 0,
+      ...failure,
+      now,
+      fetches: fetches.length,
+      networked: network !== null,
+    });
+    if (failed.kind === "paused") hooks.paused?.();
+    return failed;
+  };
+  if ("failure" in outcome)
+    return failing({
+      kind: failureKind(outcome.failure as Parameters<typeof failureKind>[0]),
+      detail: outcome.detail,
+      hung: outcome.hung === true,
+    });
+  const reading = readHookAnswer(outcome.answer, hook);
+  if ("error" in reading)
+    return failing({
+      kind: "invalid",
+      detail: reading.error.detail,
+      hung: false,
+    });
+  await seatSettled(env, room, activityId, reading);
+  await readyFor(env, room, hongbao, reading, new Set());
+  // Those it was told of are due no more, whatever its answer sets anew.
+  const ran = new Set(run.rows.map(({ userId, key }) => `${userId}:${key}`));
+  if (hook === "onUserTimer")
+    for (const [id, userId] of room.userOf) {
+      const person = scenario.people.get(id);
+      if (person && person.timers.length > 0)
+        person.timers = person.timers.filter(
+          ({ key }) => !ran.has(`${userId}:${key}`),
+        );
+    }
+  const large = tooLarge(reading, unit);
+  const invalid = large
+    ? `${hook} 的返回：${large}`
+    : hookAnswerProblem(scenario, hook, reading, { now });
+  if (invalid)
+    return failing({ kind: "invalid", detail: invalid, hung: false });
+
+  const n = last.runs + 1;
+  const { statements, ended, settles } = await runStatements(
+    env,
+    hongbao,
+    room,
+    run,
+    {
+      n,
+      reading,
+      now,
+      judgedBefore: last.judged,
+      fetches,
+      networked: network !== null,
+    },
+  );
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    // Written, its answer lost: gone on with as it was written.
+    const written =
+      await env.DB.prepare(`SELECT EXISTS(SELECT 1 FROM judge_wakes WHERE activity_id = a.id AND n = ?2) AS ran,
+          a.ended_at IS NOT NULL AS ended, c.settling_run IS NOT NULL AS settles
+        FROM activities a JOIN activity_code c ON c.activity_id = a.id WHERE a.id = ?1`)
+        .bind(activityId, n)
+        .first<{ ran: number; ended: number; settles: number }>()
+        .catch(() => null);
+    if (written?.ran === 1)
+      return settleAndTell(
+        env,
+        activity,
+        { n, ended: written.ended === 1, settles: written.settles === 1 },
+        hooks,
+      );
+    console.error("activity_wake_write_failed", {
+      activityId,
+      n,
+      errorName: error instanceof Error ? error.name : typeof error,
+      refused: refused(error),
+    });
+    if (written?.ran !== 0 || !refused(error)) return { kind: "retry" };
+    return failing({
+      kind: "invalid",
+      detail: `网站没能写下 ${hook} 的结果：${String(error)}`,
+      hung: false,
+      again: true,
+    });
+  }
+  return settleAndTell(env, activity, { n, ended, settles }, hooks);
+}
