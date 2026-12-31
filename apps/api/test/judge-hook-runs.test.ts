@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HookRecords } from "../../../kit/judge";
 import { VIA_HEADER } from "../src/activities/claim-service";
+import { sweepActivityLifecycle } from "../src/activities/lifecycle";
 import { getPublicActivity } from "../src/activities/service";
 import { tryMyJudge } from "../src/judge/judges";
 import { judgeData } from "../src/judge/storage";
@@ -1145,6 +1146,85 @@ describe("定时", () => {
     expect(await people(id)).toMatchObject([{ settled: 7 }, { settled: 7 }]);
     expect(await runs(id)).toHaveLength(1);
     expect(await judged(id)).toHaveLength(2);
+  });
+
+  it.each([200, 230])(
+    "pays all %i one run settled, and runs the next, though nobody comes",
+    async (count) => {
+      const id = await open(
+        {
+          join: "return {};",
+          timer: `return state.joined === 0
+            ? { state: { joined: 1 }, timer: now + 60000, players: players.slice(0, -1).map(({ id }) => ({ id, add: 1, settle: true })) }
+            : { players: players.map(({ id }) => ({ id, add: 40, settle: true })) };`,
+        },
+        {},
+        "10.00",
+      );
+      for (let some = 0; some <= count; some += 50)
+        await Promise.all(
+          Array.from({ length: Math.min(50, count + 1 - some) }, async () =>
+            expect(said(await join(id, await actor())).status).toBe(200),
+          ),
+        );
+      const { openedAt } = await activityRow(id);
+      await pass(id, openedAt + 90_000);
+      const amounts = async () =>
+        (await people(id)).map(({ settled }) => settled).sort();
+      // More than are paid at one go: it goes on by itself, at once.
+      await vi.waitFor(
+        async () => {
+          await alarm(id);
+          expect(await code(id)).toMatchObject({ settling_run: null });
+        },
+        { timeout: 10_000 },
+      );
+      expect(await amounts()).toEqual([...Array(count).fill(1), null]);
+      await pass(id, Math.max(...(await timers(id)).map(({ dueAt }) => dueAt)));
+      expect(await runs(id)).toHaveLength(2);
+      expect(await amounts()).toEqual([...Array(count).fill(1), 40]);
+    },
+    120_000,
+  );
+
+  it("pays whom a run settled after its object was gone, with nothing else to wake it", async () => {
+    const [one, two] = [await actor(), await actor()];
+    const id = await open({
+      timer:
+        "return { timer: now + 5 * 60000, players: players.slice(0, 1).map(({ id }) => ({ id, add: 30, settle: true })) };",
+    });
+    await join(id, one);
+    await join(id, two);
+    const { openedAt } = await activityRow(id);
+    clock.ahead += minute(openedAt + 90_000) - Date.now();
+    // The run goes in; what pays them does not.
+    let batches = 0;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "batch")
+          return (statements: D1PreparedStatement[]) => {
+            batches += 1;
+            if (batches > 1)
+              throw new Error("D1_ERROR: Network connection lost");
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    expect(await runWake({ ...bindings, DB }, id)).toEqual({ kind: "retry" });
+    expect(await code(id)).toMatchObject({ settling_run: 1 });
+    await sweepActivityLifecycle(bindings);
+    await vi.waitFor(async () => {
+      await alarm(id);
+      expect(await code(id)).toMatchObject({ settling_run: null });
+    });
+    expect(await people(id)).toMatchObject([
+      { settled: 30 },
+      { settled: null },
+    ]);
+    // And its next is still to come.
+    expect(await alarmAt(id)).toBeGreaterThan(Date.now() + 3 * MINUTE);
   });
 
   it("runs no timer any more once its records are full, and goes on judging", async () => {

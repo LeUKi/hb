@@ -1988,7 +1988,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       return;
     }
     if (armed !== id) await this.ctx.storage.put(WAKE_ACTIVITY, id);
-    await this.syncAlarm(Math.max(wake.dueAt, this.wakeAgain.at));
+    // 0: at once (waitingWake), which to syncAlarm is no alarm at all.
+    await this.syncAlarm(Math.max(wake.dueAt || Date.now(), this.wakeAgain.at));
   }
 
   /**
