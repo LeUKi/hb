@@ -51,6 +51,7 @@ import {
   useAccountPayment,
 } from "../../lib/payments";
 import {
+  afterWord,
   clockLabel,
   clockSeconds,
   fullTime,
@@ -476,7 +477,7 @@ function StateNoteBody({
       </Callout>
     );
   const next = payment.nextSendAt ?? payment.nextQueryAt ?? payment.nextRunAt;
-  const nextAt = next ? clockLabel(Date.parse(next)) : null;
+  const nextAt = next ? afterWord(clockLabel(Date.parse(next))) : null;
   if (payment.status === "waiting" && merchant && payment.reason === "funds")
     return (
       <Callout
@@ -485,7 +486,7 @@ function StateNoteBody({
         title="商户余额不足，发放已暂停"
       >
         <WayOut
-          text={`在 Credit 站补足余额后自动继续${nextAt ? `，下次尝试约在 ${nextAt}` : ""}。${fundsStopWords(merchant)}`}
+          text={`在 Credit 站补足余额后自动继续${nextAt ? `，下次尝试约在${nextAt}` : ""}。${fundsStopWords(merchant)}`}
         >
           <CreditMerchantLink />
         </WayOut>
@@ -504,7 +505,7 @@ function StateNoteBody({
   if (payment.status === "waiting")
     return (
       <Callout tone="warning" icon={PauseCircle} title={reason}>
-        条件满足后自动继续{nextAt ? `，下次尝试约在 ${nextAt}` : ""}
+        条件满足后自动继续{nextAt ? `，下次尝试约在${nextAt}` : ""}
         。不需要在这里操作。
       </Callout>
     );
@@ -515,7 +516,7 @@ function StateNoteBody({
       <Callout tone="warning" icon={Clock3} title={again.title ?? reason}>
         {again.text}
         {payment.resend?.after === "unknown" && nextQuery > Date.now()
-          ? `；下次核对约在 ${clockLabel(nextQuery)}`
+          ? `；下次核对约在${afterWord(clockLabel(nextQuery))}`
           : ""}
         。
       </Callout>
@@ -529,7 +530,7 @@ function StateNoteBody({
         title={reason ?? "付款结果不明，正在核对原订单。"}
       >
         查清之前不会重新发送，不会重复付款
-        {nextAt ? `；下次核对约在 ${nextAt}` : ""}。
+        {nextAt ? `；下次核对约在${nextAt}` : ""}。
       </Callout>
     );
   if (payment.status === "pending" && merchant && !payment.reason)

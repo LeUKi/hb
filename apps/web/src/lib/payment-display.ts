@@ -10,7 +10,7 @@ import {
   type PaymentView,
 } from "@hb/contracts";
 import { type ChipTone, paymentTone } from "./hongbao-text";
-import { clockLabel, openingLabel } from "./roster-time";
+import { afterWord, clockLabel, openingLabel } from "./roster-time";
 
 /** Where a sender tops up the 集市应用 that pays (LINUX DO Credit). */
 export const CREDIT_MERCHANT_URL = "https://credit.linux.do/merchant";
@@ -398,7 +398,7 @@ export function resendNote(
     return { title: null, text, step: text };
   }
   const at = resend.at === null ? Number.NaN : Date.parse(resend.at);
-  const when = at > now ? `约在 ${clockLabel(at, now)} ` : "核对以后";
+  const when = at > now ? `约在${afterWord(clockLabel(at, now))} ` : "核对以后";
   return {
     title: "上次没有发成，会自动再发一次",
     text: `${refused}。系统${when}再发，不会重复付款，不用处理`,

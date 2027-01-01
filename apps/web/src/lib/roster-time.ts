@@ -96,6 +96,12 @@ export function openingLabel(at: number, now = Date.now()) {
   return /^\d\d:\d\d$/.test(label) ? `今天 ${label}` : label;
 }
 
+/**
+ * A date right after a word of its sentence: a space before a digit, none
+ * before 明天 — “约在明天 00:21”, “约在 00:21”, “到 10月30日 20:00”.
+ */
+export const afterWord = (label: string) => label.replace(/^(?=\d)/, " ");
+
 /** clockLabel with seconds: "23:15:02", "昨天 09:01:44", "10月1日 08:00:03". */
 export function clockSeconds(at: number, now = Date.now()) {
   return `${clockLabel(at, now)}:${pad(new Date(at).getSeconds())}`;

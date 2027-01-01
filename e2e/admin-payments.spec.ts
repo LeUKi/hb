@@ -100,12 +100,12 @@ test.describe("网站管理", () => {
     await expect(pane.getByText("上次没有发成，会自动再发一次")).toBeVisible();
     await expect(
       pane.getByText(
-        /^Credit 站没有接受上次发送。系统约在 (明天 )?\d\d:\d\d 再发，不会重复付款，不用处理。$/,
+        /^Credit 站没有接受上次发送。系统约在(明天)? \d\d:\d\d 再发，不会重复付款，不用处理。$/,
       ),
     ).toBeVisible();
     await expect(
       pane.getByText(
-        /^Credit 站没有接受上次发送，约在 (明天 )?\d\d:\d\d 自动再发一次$/,
+        /^Credit 站没有接受上次发送，约在(明天)? \d\d:\d\d 自动再发一次$/,
       ),
     ).toBeVisible();
     await expect(old).toHaveCount(0);
@@ -113,7 +113,7 @@ test.describe("网站管理", () => {
     await open();
     await expect(
       pane.getByText(
-        /^还不知道上次发送有没有到账，系统会先查原订单，没查到就再发一次，不会重复付款；下次核对约在 (明天 )?\d\d:\d\d。$/,
+        /^还不知道上次发送有没有到账，系统会先查原订单，没查到就再发一次，不会重复付款；下次核对约在(明天)? \d\d:\d\d。$/,
       ),
     ).toBeVisible();
     await expect(pane.getByText("没有接受")).toHaveCount(0);

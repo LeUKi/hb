@@ -23,7 +23,7 @@ import { useSearchStep } from "../components/shell/use-search-choice";
 import { adminKey, readAdmin, useAdminIdentity } from "./admin";
 import type { ChipTone } from "./hongbao-text";
 import { paymentReason, quotaResumeWords } from "./payment-display";
-import { openingLabel } from "./roster-time";
+import { afterWord, openingLabel } from "./roster-time";
 
 /** The list, 20 at a time; a new filter keeps the rows until its own are in. */
 export function useAdminPayments(params: Record<string, string | undefined>) {
@@ -214,7 +214,7 @@ function holdLine(hold: Held, source: Source, checking = false) {
       if (platform) return "平台应用余额不足，要补";
       return hold.until === null
         ? "商户余额不足，等作者补足"
-        : `商户余额不足，重试到 ${openingLabel(hold.until)}`;
+        : `商户余额不足，重试到${afterWord(openingLabel(hold.until))}`;
     case "credentials":
       return byWhom(
         source,
@@ -337,7 +337,7 @@ export function holdNote(
           : // Only what was never sent ends with the wait (funds-stop.ts).
             hold.until === null || checking
             ? `红包作者补足余额以后，${goesOn}。`
-            : `红包作者补足余额以后，系统会接着发。系统重试到 ${openingLabel(hold.until)}，到时还没补足，没发出去的就终止发放。`,
+            : `红包作者补足余额以后，系统会接着发。系统重试到${afterWord(openingLabel(hold.until))}，到时还没补足，没发出去的就终止发放。`,
       };
     case "credentials":
       return {

@@ -1,6 +1,6 @@
 import type { PaymentView } from "@hb/contracts";
 import { payoutLabel, quotaResumeWords, refusedNote } from "./payment-display";
-import { openingLabel } from "./roster-time";
+import { afterWord, openingLabel } from "./roster-time";
 
 /**
  * Why a reward has not arrived, and what comes next: the line under its row
@@ -54,8 +54,7 @@ export function payoutWait(
   if (reason === "funds")
     return amber(
       fundsStopAt
-        ? // A date after 到 has a space before it, 明天 none.
-          `红包作者的商户余额不足，系统会重试到${openingLabel(Date.parse(fundsStopAt), now).replace(/^(?=\d)/, " ")}。`
+        ? `红包作者的商户余额不足，系统会重试到${afterWord(openingLabel(Date.parse(fundsStopAt), now))}。`
         : "红包作者的商户余额不足，系统会自动重试。",
     );
   if (reason === "quota")

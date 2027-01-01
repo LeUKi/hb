@@ -656,9 +656,18 @@ describe("a payment whose result is unknown", () => {
     const refused = { after: "refused", needsFunds: false } as const;
     expect(note({ ...refused, at: tomorrow })).toEqual({
       title: "上次没有发成，会自动再发一次",
-      text: "Credit 站没有接受上次发送。系统约在 明天 00:21 再发，不会重复付款，不用处理",
-      step: "Credit 站没有接受上次发送，约在 明天 00:21 自动再发一次",
+      text: "Credit 站没有接受上次发送。系统约在明天 00:21 再发，不会重复付款，不用处理",
+      step: "Credit 站没有接受上次发送，约在明天 00:21 自动再发一次",
     });
+    // A space before a digit, none before 明天.
+    for (const [at, when] of [
+      [new Date(2026, 11, 20, 8, 5), "约在 08:05 "],
+      [new Date(2026, 11, 22, 0, 21), "约在 12月22日 00:21 "],
+      [new Date(2027, 0, 1, 0, 21), "约在 2027年1月1日 00:21 "],
+    ] as const)
+      expect(note({ ...refused, at: at.toISOString() })?.step).toBe(
+        `Credit 站没有接受上次发送，${when}自动再发一次`,
+      );
     // No time to say, or one gone by: it waits its turn.
     for (const at of [null, new Date(now - 1).toISOString()])
       expect(note({ ...refused, at })).toMatchObject({
