@@ -19,6 +19,9 @@ import {
   pastPaymentReason,
   paymentAttemptOutcome,
   paymentReason,
+  REFUSED_UNREAD,
+  refusedUnread,
+  resendNote,
 } from "./payment-display";
 import { clockLabel } from "./roster-time";
 import { fullAmount, fullAmountText } from "./units";
@@ -154,6 +157,7 @@ function sendDetail(attempt: PaymentAttemptView, admin = false) {
   // What it means for the claimant is the next step's (等领取者重新发送).
   if (refusedForRecipient(attempt))
     return "Credit 站拒绝：收款人还没有 LINUX DO Credit 账户";
+  if (refusedUnread(attempt)) return REFUSED_UNREAD;
   const reason = admin
     ? paymentReason(attempt.reason)?.replace(/。$/u, "")
     : attempt.reason && pastPaymentReason(attempt.reason);
@@ -384,7 +388,8 @@ export function paymentSteps(
       steps.push({
         at: lastQuery ?? latest,
         title: "结果核对中",
-        detail: "查清之前不会重新发送，不会重复付款",
+        detail:
+          resendNote(payment)?.step ?? "查清之前不会重新发送，不会重复付款",
         tone: "now",
       });
       break;
@@ -456,6 +461,7 @@ export function paymentAttempts(
     b.operation === "send" &&
     a.outcome === b.outcome &&
     a.reason === b.reason &&
+    refusedUnread(a) === refusedUnread(b) &&
     (!admin || a.httpStatus === b.httpStatus);
   for (const attempt of [...payment.attempts].sort(
     (a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt),
@@ -487,13 +493,16 @@ export function paymentAttempts(
   runs.push(...checks);
   return runs.map(({ first, last, sends, checked }) => {
     const many = sends > 1;
-    const why = !first.reason
-      ? (first.diagnosticSummary ?? "")
-      : admin
-        ? (paymentReason(first.reason) ?? "")
-        : foundNothing(first)
-          ? "没有查到订单"
-          : pastPaymentReason(first.reason);
+    const unread = refusedUnread(first);
+    const why = unread
+      ? REFUSED_UNREAD
+      : !first.reason
+        ? (first.diagnosticSummary ?? "")
+        : admin
+          ? (paymentReason(first.reason) ?? "")
+          : foundNothing(first)
+            ? "没有查到订单"
+            : pastPaymentReason(first.reason);
     const note =
       first.outcome === "succeeded"
         ? first.operation === "send"
@@ -515,7 +524,7 @@ export function paymentAttempts(
         first.operation === "send"
           ? `发送${many ? ` ${sends} 次` : ""}`
           : "订单查询",
-      result: paymentAttemptOutcome(first.outcome),
+      result: paymentAttemptOutcome(unread ? "rejected" : first.outcome),
       note: [note, status].filter(Boolean).join(" · "),
     };
   });

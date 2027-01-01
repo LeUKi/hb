@@ -5,6 +5,7 @@ import type {
   AdminMerchantListItem,
   AdminPaymentList,
   PaymentConversion,
+  PaymentResend,
 } from "../packages/contracts/src";
 import {
   activityId,
@@ -49,10 +50,74 @@ test.describe("网站管理", () => {
       ),
     ).toBeVisible();
     // 上次发送, however far back, and what the upstream said to it.
-    await expect(pane.getByText(/结果不明 · HTTP 400/)).toBeVisible();
+    await expect(pane.getByText(/被拒绝 · HTTP 400/)).toBeVisible();
     await expect(
       pane.getByText("Credit 站说：数据库忙，请稍后再试"),
     ).toBeVisible();
+  });
+
+  test("付款详情：本站还会自己补发的写会再发和时间，没有回音的不说没接受，不会再发的照旧", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const item = payment({
+      status: "reconciling",
+      reason: "checking_not_found",
+      unknownOutcome: true,
+    });
+    let resend: PaymentResend | null = null;
+    await answer(page, "payments", () => list([item]));
+    await answer(page, `payments/${item.id}`, () => {
+      const detail = paymentDetail();
+      return {
+        ...detail,
+        view: detail.view && {
+          ...detail.view,
+          status: "reconciling" as const,
+          reason: "checking_not_found",
+          unknownOutcome: true,
+          nextAction: "query" as const,
+          nextQueryAt: new Date(Date.now() + 60_000).toISOString(),
+          resend,
+        },
+        payment: { ...detail.payment, ...item, nextAction: "query" as const },
+      };
+    });
+    const pane = page.getByRole("complementary", { name: "详情" });
+    const open = async () => {
+      await openApp(page, `/admin/payments?id=${item.id}`);
+      await expect(pane.getByText("结果核对中").first()).toBeVisible();
+    };
+    const old = pane.getByText("查清之前不会重新发送");
+    await open();
+    await expect(old).toHaveCount(2);
+    resend = {
+      after: "refused",
+      needsFunds: false,
+      at: new Date(Date.now() + 2 * hour).toISOString(),
+    };
+    await open();
+    await expect(pane.getByText("上次没有发成，会自动再发一次")).toBeVisible();
+    await expect(
+      pane.getByText(
+        /^Credit 站没有接受上次发送。系统约在 (明天 )?\d\d:\d\d 再发，不会重复付款，不用处理。$/,
+      ),
+    ).toBeVisible();
+    await expect(
+      pane.getByText(
+        /^Credit 站没有接受上次发送，约在 (明天 )?\d\d:\d\d 自动再发一次$/,
+      ),
+    ).toBeVisible();
+    await expect(old).toHaveCount(0);
+    resend = { after: "unknown", needsFunds: false, at: null };
+    await open();
+    await expect(
+      pane.getByText(
+        /^还不知道上次发送有没有到账，系统会先查原订单，没查到就再发一次，不会重复付款；下次核对约在 (明天 )?\d\d:\d\d。$/,
+      ),
+    ).toBeVisible();
+    await expect(pane.getByText("没有接受")).toHaveCount(0);
+    await expect(old).toHaveCount(0);
   });
 
   // 发放失败转入🐟额 (docs/claim-convert-design.md §2.2, §8.6).

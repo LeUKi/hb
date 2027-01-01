@@ -13,6 +13,7 @@ import {
   paymentNextAction,
   paymentOrderEvidence,
   payoutLabel,
+  refusedUnread,
 } from "../../../lib/payment-display";
 import { lineWords } from "../../../lib/payment-line";
 import { paymentSteps } from "../../../lib/payments";
@@ -384,7 +385,9 @@ function DetailBody({
                 <span className="grid">
                   <span>
                     {clockSeconds(last.at)} ·{" "}
-                    {sendOutcome[last.outcome] ?? last.outcome}
+                    {refusedUnread({ operation: "send", ...last })
+                      ? sendOutcome.rejected
+                      : (sendOutcome[last.outcome] ?? last.outcome)}
                     {last.httpStatus !== null && ` · HTTP ${last.httpStatus}`}
                   </span>
                   {last.message && (

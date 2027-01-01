@@ -39,6 +39,7 @@ import {
   merchantPausedFor,
   payoutLabel,
   quotaResumeWords,
+  resendNote,
 } from "../../lib/payment-display";
 import {
   confirmedBy,
@@ -507,6 +508,19 @@ function StateNoteBody({
         。不需要在这里操作。
       </Callout>
     );
+  const again = resendNote(payment);
+  if (again) {
+    const nextQuery = Date.parse(payment.nextQueryAt ?? "");
+    return (
+      <Callout tone="warning" icon={Clock3} title={again.title ?? reason}>
+        {again.text}
+        {payment.resend?.after === "unknown" && nextQuery > Date.now()
+          ? `；下次核对约在 ${clockLabel(nextQuery)}`
+          : ""}
+        。
+      </Callout>
+    );
+  }
   if (payment.status === "reconciling" || payment.unknownOutcome)
     return (
       <Callout

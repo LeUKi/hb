@@ -119,7 +119,7 @@ export const unknownRefusalSql = (a: string) =>
  * When a payment whose last send was such a refusal may be sent again; null
  * when its last send was something else, or it was tried enough.
  */
-async function unknownRefusalRetryAt(env: ApiBindings, taskId: string) {
+export async function unknownRefusalRetryAt(env: ApiBindings, taskId: string) {
   const row = await env.DB.prepare(
     `SELECT COUNT(*) AS refusals,MAX(finished_at) AS last,
       (SELECT outcome='unknown' AND reason='http' AND http_status=400 FROM payment_attempts
@@ -1297,7 +1297,11 @@ async function finishAttempt(
   if (status !== "confirmed" && retryAfterAt !== null) {
     queryRetryAfter = Math.max(task.queryRetryAfterAt ?? 0, retryAfterAt);
     nextQuery = Math.max(nextQuery, queryRetryAfter);
-    if (nextSend !== null) nextSend = Math.max(nextSend, queryRetryAfter);
+    // A lookup put off leaves the next send where it was: it waits for one
+    // Credit answers anyway, and a time moved on with each of them would say
+    // for ever that it is about to go (goesAgainByItselfSql).
+    if (nextSend !== null && (operation === "send" || nextAction === "send"))
+      nextSend = Math.max(nextSend, queryRetryAfter);
   }
   const nextRunAt =
     nextAction === "send"

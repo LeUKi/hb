@@ -17,6 +17,7 @@ import {
   merchantPausedFor,
   payoutLabel,
   refusedNote,
+  resendNote,
   shortPaymentReason,
 } from "../../apps/web/src/lib/payment-display";
 import { paymentAttempts, paymentSteps } from "../../apps/web/src/lib/payments";
@@ -643,6 +644,102 @@ describe("paymentSteps with 转入🐟额", () => {
       /^红包作者是站长，/,
     );
   });
+});
+
+describe("a payment whose result is unknown", () => {
+  const now = new Date(2026, 11, 20, 7, 30).getTime();
+  const tomorrow = new Date(2026, 11, 21, 0, 21).toISOString();
+
+  it("is said to go again, and when, where the site sends it again", () => {
+    const note = (resend: MerchantPaymentDetail["resend"]) =>
+      resendNote({ resend }, now);
+    const refused = { after: "refused", needsFunds: false } as const;
+    expect(note({ ...refused, at: tomorrow })).toEqual({
+      title: "上次没有发成，会自动再发一次",
+      text: "Credit 站没有接受上次发送。系统约在 明天 00:21 再发，不会重复付款，不用处理",
+      step: "Credit 站没有接受上次发送，约在 明天 00:21 自动再发一次",
+    });
+    // No time to say, or one gone by: it waits its turn.
+    for (const at of [null, new Date(now - 1).toISOString()])
+      expect(note({ ...refused, at })).toMatchObject({
+        text: "Credit 站没有接受上次发送。系统核对以后再发，不会重复付款，不用处理",
+        step: "Credit 站没有接受上次发送，核对以后自动再发一次",
+      });
+    // Its sender has something to do about it.
+    expect(note({ ...refused, needsFunds: true, at: null })).toEqual({
+      title: "商户余额不足，补足以后才能再发",
+      text: "Credit 站没有接受上次发送。补足以后，系统会先查原订单，没查到就再发一次，不会重复付款",
+      step: "Credit 站没有接受上次发送。商户余额不足，补足以后才能再发",
+    });
+  });
+
+  it("is never said to be refused when nobody answered", () => {
+    const note = (needsFunds: boolean) =>
+      resendNote({ resend: { after: "unknown", needsFunds, at: tomorrow } });
+    const text =
+      "还不知道上次发送有没有到账，系统会先查原订单，没查到就再发一次，不会重复付款";
+    expect(note(false)).toEqual({ title: null, text, step: text });
+    expect(note(true)?.title).toBe("商户余额不足，补足以后才能再发");
+    for (const words of Object.values(note(true) ?? {}))
+      expect(words).not.toContain("没有接受");
+  });
+
+  it("keeps the old words in 经过 where the site does not send it again", () => {
+    const last = (resend?: MerchantPaymentDetail["resend"]) =>
+      titles(
+        payment({
+          status: "reconciling",
+          reason: "checking_not_found",
+          unknownOutcome: true,
+          attempts: [
+            attempt("s1", 1, {
+              outcome: "unknown",
+              reason: "http",
+              httpStatus: 400,
+            }),
+          ],
+          ...(resend === undefined ? {} : { resend }),
+        }),
+      ).at(-1);
+    for (const resend of [undefined, null])
+      expect(last(resend)).toMatchObject({
+        title: "结果核对中",
+        detail: "查清之前不会重新发送，不会重复付款",
+      });
+    expect(
+      last({ after: "refused", needsFunds: false, at: null }),
+    ).toMatchObject({
+      title: "结果核对中",
+      detail: "Credit 站没有接受上次发送，核对以后自动再发一次",
+    });
+  });
+
+  it.each([true, false])(
+    "says the same of a send refused in unknown words wherever it is named (admin: %s)",
+    (admin) => {
+      const http = (id: string, minutes: number, httpStatus: number) =>
+        attempt(id, minutes, {
+          outcome: "unknown",
+          reason: "http",
+          httpStatus,
+        });
+      const one = payment({
+        status: "reconciling",
+        reason: "checking_not_found",
+        unknownOutcome: true,
+        attempts: [http("s1", 1, 400), http("s2", 2, 502)],
+        resend: { after: "refused", needsFunds: false, at: null },
+      });
+      const words = "Credit 站没有接受这次发送，原因不明";
+      expect(
+        paymentSteps(one, { draw: false, recipient: "小满", admin })[1],
+      ).toMatchObject({ title: "发给 Credit 站", detail: words });
+      // Another status tells nothing, and is not one line with it.
+      const rows = paymentAttempts(one, { admin });
+      expect(rows.map((row) => row.result)).toEqual(["没通过", "结果不明"]);
+      expect(rows[0]?.note).toBe(admin ? `${words} · HTTP 400` : words);
+    },
+  );
 });
 
 describe("a payment tried again and again", () => {

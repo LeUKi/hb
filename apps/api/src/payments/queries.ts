@@ -5,6 +5,7 @@ import {
   type MerchantPaymentDetail,
   type MerchantPaymentList,
   type PaymentAttemptView,
+  type PaymentResend,
   type PaymentState,
 } from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
@@ -13,8 +14,13 @@ import { decryptString } from "../security/crypto";
 import { listedPaymentSql } from "./current";
 import { decodeTimeCursor, encodeTimeCursor } from "./merchants";
 import { ordinaryPaymentSql } from "./policy";
+import { quotaCloses } from "./quota";
 import { sanitizeUpstreamMessage } from "./real-protocol";
-import { UNKNOWN_REFUSAL_RETRY_MS, unknownRefusalSql } from "./recovery";
+import {
+  UNKNOWN_REFUSAL_RETRY_MS,
+  unknownRefusalRetryAt,
+  unknownRefusalSql,
+} from "./recovery";
 import { endsRefusedSql, heldForRecipientSql } from "./resend-rules";
 import { paymentStandings, standingRow } from "./standing";
 
@@ -179,8 +185,9 @@ export async function merchantPaymentDetail(
     .first<PaymentSqlRow>();
   if (!row) throw new ActivityError(404, "NOT_FOUND", "未找到付款记录");
   const before = decodeTimeCursor(cursor);
-  const [views, rows, grant, probe, correction] = await Promise.all([
+  const [views, resend, rows, grant, probe, correction] = await Promise.all([
     paymentViews(env, [row]),
+    row.unknown_outcome ? resendOf(env, taskId) : null,
     env.DB.prepare(
       `SELECT id,operation,purpose,diagnostic_ciphertext,recipient_username,outcome,reason,credential_version,started_at,finished_at,http_status,client_id,identity_correction_version,no_order_evidence FROM payment_attempts WHERE task_id=? ${before ? "AND (started_at<? OR (started_at=? AND id<?))" : ""} ORDER BY started_at DESC,id DESC LIMIT 21`,
     )
@@ -249,6 +256,7 @@ export async function merchantPaymentDetail(
     }>();
   return {
     ...view,
+    resend,
     config: {
       originalClientId: row.client_id,
       effectiveClientId,
@@ -346,9 +354,10 @@ export const paymentStuckSql = (p: "p", now: number) =>
 
 /**
  * However it goes on, the 站长 is told of a payment whose result is unknown
- * this long after its first send. The day's limit keeps one back for a day
- * and half an hour at most (quota.ts), and the sends after that take less
- * than three hours more (UNKNOWN_REFUSAL_RETRY_MS).
+ * this long after the first send that left it so (one refused for the day's
+ * limit or for funds before that was known not to be paid). The limit keeps
+ * one back for a day and half an hour at most (quota.ts), and the sends
+ * after that take less than three hours more (UNKNOWN_REFUSAL_RETRY_MS).
  */
 const RESENDS_OVER_MS = 30 * 3_600_000;
 
@@ -358,23 +367,24 @@ const RESENDS_OVER_MS = 30 * 3_600_000;
  * On 2027-01-02 two refused in unknown words waited a day for the daily
  * limit to let them go, and stood in 要处理 all that time.
  *
- * - No sign of an order, or only just one: sent again and taken, it is
- *   looked up within seconds (and is the 站长's three hours after that).
- * - The merchant's app and key are the ones a send of it needs: without them
- *   it never goes.
+ * - No sign of an order, and the merchant's app and key are the ones a send
+ *   of it needs: without them it never goes.
  * - Sent no more often with no clear answer than the site sends one refused
  *   in unknown words. One that Credit never answers is sent again for ever,
  *   and after as many tries somebody should know.
  * - Its next send has a time, and that is not long past: real payments are
  *   switched off, or Credit answers no lookup.
+ *
+ * One short of funds is too, but only once its sender has added them
+ * (shortOfFundsSql), so it is in 要处理 all the same.
  */
 function goesAgainByItselfSql(p: "p", now: number) {
   const late = Math.floor(now) - ADMIN_STUCK_PAYMENT_MS;
-  return `${p}.status IN ('sending','reconciling') AND (${p}.order_observed_at>${late} OR (
-    ${ordinaryPaymentSql(p)}
+  return `${p}.status IN ('sending','reconciling') AND ${ordinaryPaymentSql(p)}
     AND ${p}.external_order_id IS NULL AND ${p}.order_observed_at IS NULL
     AND ${p}.order_evidence IS NULL AND ${p}.send_acknowledged_at IS NULL
-    AND ${p}.first_send_at>${Math.floor(now) - RESENDS_OVER_MS}
+    AND COALESCE((SELECT MIN(a.started_at) FROM payment_attempts a WHERE a.task_id=${p}.id
+      AND a.operation='send' AND a.outcome IN ('unknown','started')),${p}.first_send_at)>${Math.floor(now) - RESENDS_OVER_MS}
     AND CASE
       WHEN ${p}.send_block_reason IS NULL OR ${p}.send_block_reason IN ('quota','funds','throttled')
         THEN ${p}.next_send_at>${late}
@@ -389,23 +399,104 @@ function goesAgainByItselfSql(p: "p", now: number) {
         ON c.merchant_id=m.id AND c.version=m.credential_version AND c.client_id=m.client_id
       WHERE m.id=${p}.merchant_id AND c.verification_status='passed'
         AND m.client_id=COALESCE((SELECT i.corrected_client_id FROM payment_identity_corrections i
-          WHERE i.task_id=${p}.id ORDER BY i.version DESC LIMIT 1),${p}.client_id))))`;
+          WHERE i.task_id=${p}.id ORDER BY i.version DESC LIMIT 1),${p}.client_id))`;
+}
+
+/**
+ * SQL: Credit's last answer to a send of payment `p` was 余额不足. Read from
+ * the send: the lookup before each resend clears `send_block_reason`.
+ */
+const shortOfFundsSql = (p: "p" | "held") =>
+  `EXISTS(SELECT 1 FROM payment_attempts f WHERE f.reason='funds' AND f.id=(
+    SELECT l.id FROM payment_attempts l WHERE l.task_id=${p}.id AND l.operation='send' AND l.outcome<>'started'
+    ORDER BY l.started_at DESC,l.id DESC LIMIT 1))`;
+
+/**
+ * SQL: a send of payment `p` got no answer that says it made no order, and
+ * no lookup since found none. A later send refused says nothing about it.
+ */
+const unansweredSendSql = (p: "p") =>
+  `EXISTS(SELECT 1 FROM payment_attempts u WHERE u.task_id=${p}.id AND u.operation='send'
+    AND u.outcome='unknown' AND NOT COALESCE((${unknownRefusalSql("u")}),0)
+    AND NOT EXISTS(SELECT 1 FROM payment_attempts q WHERE q.task_id=${p}.id AND q.operation='query'
+      AND q.reason='checking_not_found' AND q.started_at>=COALESCE(u.finished_at,u.started_at)))`;
+
+/** How the site sends a payment again by itself; null when it does not. */
+async function resendOf(
+  env: ApiBindings,
+  taskId: string,
+): Promise<PaymentResend | null> {
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    `SELECT p.amount_minor AS amountMinor,p.send_block_reason AS block,p.next_send_at AS nextSendAt,
+      p.query_retry_after_at AS queryRetryAfterAt,
+      p.set_aside_at IS NOT NULL AND m.active_task_id IS NOT p.id AS aside,
+      ${shortOfFundsSql("p")} OR EXISTS(SELECT 1 FROM payment_tasks held
+        WHERE held.id=m.active_task_id AND ${shortOfFundsSql("held")}) AS needsFunds,
+      m.quota_until AS quotaUntil,m.quota_below AS quotaBelow,m.quota_refusals AS quotaRefusals,
+      CASE WHEN ((s.outcome='rejected' AND s.no_order_evidence='protocol_rejection_v1')
+          OR (${unknownRefusalSql("s")})) AND NOT ${unansweredSendSql("p")}
+        THEN 'refused' ELSE 'unknown' END AS after
+    FROM payment_tasks p JOIN merchants m ON m.id=p.merchant_id
+    JOIN payment_attempts s ON s.id=(SELECT l.id FROM payment_attempts l
+      WHERE l.task_id=p.id AND l.operation='send' ORDER BY l.started_at DESC,l.id DESC LIMIT 1)
+    WHERE p.id=? AND p.unknown_outcome=1 AND ${goesAgainByItselfSql("p", now)}`,
+  )
+    .bind(taskId)
+    .first<{
+      amountMinor: number;
+      block: string | null;
+      nextSendAt: number | null;
+      queryRetryAfterAt: number | null;
+      aside: number;
+      needsFunds: number;
+      quotaUntil: number | null;
+      quotaBelow: number | null;
+      quotaRefusals: number;
+      after: PaymentResend["after"];
+    }>();
+  if (!row) return null;
+  // Nobody can say when the funds are there.
+  if (row.needsFunds) return { after: row.after, needsFunds: true, at: null };
+  // As the sender has it (recovery.ts): its own time, after a lookup that
+  // Credit answers, and standing aside not before the day's limit lets it go.
+  const due =
+    row.block === "http"
+      ? Math.max(
+          (await unknownRefusalRetryAt(env, taskId)) ?? 0,
+          row.queryRetryAfterAt ?? 0,
+        )
+      : (row.nextSendAt ?? 0);
+  const at = Math.max(
+    due,
+    row.aside ? quotaCloses(row, row.amountMinor, now) : 0,
+  );
+  return {
+    after: row.after,
+    needsFunds: false,
+    at: at > now ? iso(at) : null,
+  };
 }
 
 /**
  * SQL: payments nothing automatic will finish, for the 站长 to look at:
  * unknown for over ADMIN_STUCK_PAYMENT_MS and not to be sent again by the
- * site itself (two such sat nine hours unseen, 2026-11-05), or 发放异常 that
- * is not only waiting for its claimant to send it again, nor for the
- * payments job to end it in minutes. One still `pending` or `waiting` was
- * never sent, or its answer is known: left out by name, so a long line
- * costs this read nothing.
+ * site itself (two such sat nine hours unseen, 2026-11-05), nor only just
+ * found to have its order, or 发放异常 that is not only waiting for its
+ * claimant to send it again, nor for the payments job to end it in minutes.
+ * One sent again only once its sender adds funds is counted: with its result
+ * unknown it starts no wait for them (funds-stop.ts), so nobody else is told.
+ * One still `pending` or `waiting` was never sent, or its answer is known:
+ * left out by name, so a long line costs this read nothing.
  * COALESCE: one stopped with no reason kept, or with a part of either rule
  * missing, is counted, not lost to a NULL.
  */
 export function paymentWaitsForAdminSql(p: "p", now: number) {
+  // Sent again and taken by Credit, it is looked up within seconds.
+  const found = `${p}.status<>'attention' AND ${p}.order_observed_at>${Math.floor(now) - ADMIN_STUCK_PAYMENT_MS}`;
+  const goes = `${goesAgainByItselfSql(p, now)} AND NOT ${shortOfFundsSql(p)}`;
   return `${p}.status IN ('sending','reconciling','attention')
-    AND ((${paymentStuckSql(p, now)} AND NOT COALESCE((${goesAgainByItselfSql(p, now)}),0))
+    AND ((${paymentStuckSql(p, now)} AND NOT COALESCE((${found}) OR (${goes}),0))
       OR (${p}.status='attention' AND NOT COALESCE((${heldForRecipientSql(p)}) OR (${endsRefusedSql(p)}),0)))`;
 }
 

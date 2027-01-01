@@ -26,6 +26,7 @@ import { mayStandAside } from "../src/payments/aside";
 import { sweepFundsWaits } from "../src/payments/funds-stop";
 import { linePlaces, paymentLine } from "../src/payments/line";
 import { claimPaymentParameterDigest } from "../src/payments/policy";
+import { merchantPaymentDetail } from "../src/payments/queries";
 import { realMerchantNextDue } from "../src/payments/recovery";
 import { runMerchantCycle, sweepPayments } from "../src/payments/scheduler";
 import { encryptString } from "../src/security/crypto";
@@ -322,7 +323,11 @@ function fakeCredit() {
                   status: 1,
                 },
               }
-            : { kind: "not_found", httpStatus: 404 },
+            : {
+                kind: "not_found",
+                reason: "checking_not_found",
+                httpStatus: 404,
+              },
       );
     },
   };
@@ -474,6 +479,15 @@ async function forAdmin(f: Fixture) {
   expect(stuck + attention).toBe(items.length);
   return items.map((item) => item.id);
 }
+
+/** What the payment's detail says of its going again. */
+const resendOf = async (f: Fixture, id: string | undefined) =>
+  (await merchantPaymentDetail(f.bindings, f.merchantId, id ?? "")).resend;
+const refusedUntil = (at: number) => ({
+  after: "refused",
+  needsFunds: false,
+  at: new Date(at).toISOString(),
+});
 /**
  * Steps until this is so, and when 要处理 first had the payment: looked at
  * after each step, and again just before the next.
@@ -1884,6 +1898,194 @@ describe("让到一边", () => {
     expect(credit.paid).toContain(f.numbers[0]);
   });
 
+  it("says how it goes again, and when, as the site then does it", async () => {
+    const f = await fixture(2);
+    const credit = fakeCredit();
+    const [id, next] = f.tasks;
+    const sent = () => credit.sends().filter((no) => no === f.numbers[0]);
+    const resend = () => resendOf(f, id);
+    expect(await resend()).toBeNull();
+    credit.send("words");
+    await cycle(f, credit);
+    // Five minutes after it was refused, before and after the first lookup.
+    const due = now + 5 * MINUTE;
+    expect(await resend()).toEqual(refusedUntil(due));
+    await until(f, credit, () => standsAside(id));
+    expect(await resend()).toEqual(refusedUntil(due));
+    // The day's limit is reached meanwhile: not before the next day then.
+    credit.send("quota");
+    await until(f, credit, async () => (await row(next)).reason === "quota");
+    const resumes = (await merchant(f)).quotaUntil ?? 0;
+    expect(resumes).toBeGreaterThan(due);
+    for (; now < resumes - HOUR; await step(f, credit))
+      expect(await resend()).toEqual(refusedUntil(resumes));
+    expect(sent()).toHaveLength(1);
+    // Then it goes, and while that is on its way nobody knows.
+    credit.send("words");
+    for (let round = 0; sent().length < 2; round++) {
+      now = Math.max(
+        now + 1,
+        (await realMerchantNextDue(f.bindings, f.merchantId)) ?? now,
+      );
+      const asked = credit.log.length;
+      const release = credit.hang();
+      const over = cycle(f, credit);
+      await vi.waitFor(() => expect(credit.log.length).toBe(asked + 1));
+      if (sent().length === 2)
+        expect(await resend()).toMatchObject({ after: "unknown" });
+      release();
+      await over;
+      expect(round).toBeLessThan(200);
+    }
+    expect(now).toBeGreaterThanOrEqual(resumes);
+    expect(now).toBeLessThan(resumes + 10 * MINUTE);
+    expect(await resend()).toEqual(refusedUntil(now + 30 * MINUTE));
+    credit.send("ok");
+    await until(
+      f,
+      credit,
+      async () => (await row(id)).orderObservedAt !== null,
+      200,
+    );
+    // Taken, if not confirmed yet: it is never sent again.
+    expect(await resend()).toBeNull();
+    await until(f, credit, async () => (await row(id)).status === "confirmed");
+    expect(await resend()).toBeNull();
+  });
+
+  it.each([
+    ["timeout", { after: "unknown" }],
+    ["down", { after: "unknown" }],
+    ["forbidden", null],
+  ] as const)(
+    "says of a send answered so whether it goes again (%s)",
+    async (answer, expected) => {
+      const f = await fixture(1);
+      const credit = fakeCredit();
+      credit.send(answer);
+      await cycle(f, credit);
+      const resend = await resendOf(f, f.tasks[0]);
+      if (expected) expect(resend).toMatchObject(expected);
+      else expect(resend).toBeNull();
+    },
+  );
+
+  it("is not said to be refused while a send before that may have been taken", async () => {
+    const f = await fixture(1);
+    const credit = fakeCredit();
+    const [id] = f.tasks;
+    credit.send("timeout");
+    credit.query("timeout");
+    await cycle(f, credit);
+    credit.send("words");
+    await until(f, credit, () => credit.sends().length === 2);
+    const due = now + 5 * MINUTE;
+    expect(await resendOf(f, id)).toMatchObject({ after: "unknown" });
+    await step(f, credit);
+    expect(await resendOf(f, id)).toMatchObject({ after: "unknown" });
+    // Credit answers a lookup at last: there is no order of either.
+    credit.query("truth");
+    await until(f, credit, () => credit.log.at(-1)?.found === false);
+    expect(await resendOf(f, id)).toEqual(refusedUntil(due));
+    // It asks for no more lookups for a while, and each send needs one.
+    const later = now + HOUR;
+    await env.DB.prepare(
+      "UPDATE payment_tasks SET query_retry_after_at=? WHERE id=?",
+    )
+      .bind(later, id)
+      .run();
+    expect(await resendOf(f, id)).toEqual(refusedUntil(later));
+  });
+
+  it("is in 要处理 in three hours when it goes only once its sender adds funds, its result unknown", async () => {
+    const f = await fixture(1);
+    const credit = fakeCredit();
+    const [id] = f.tasks;
+    credit.send("timeout");
+    await cycle(f, credit);
+    credit.send("funds");
+    await until(f, credit, () => credit.sends().length === 2);
+    const first = (await row(id)).firstSendAt ?? 0;
+    const funds = { after: "refused", needsFunds: true, at: null };
+    expect(await resendOf(f, id)).toEqual(funds);
+    const told = await toldBefore(f, credit, id, () => false);
+    expect(told).toBeGreaterThan(first + 3 * HOUR);
+    expect(told).toBeLessThan(first + 4 * HOUR);
+    // And stays there, sent again and again meanwhile.
+    for (
+      const sends = credit.sends().length;
+      credit.sends().length < sends + 3;
+    ) {
+      await step(f, credit);
+      expect(await forAdmin(f)).toEqual([id]);
+      expect(await resendOf(f, id)).toEqual(funds);
+    }
+  });
+
+  it("says it waits for funds while the payment the merchant is at does", async () => {
+    const f = await fixture(2);
+    const credit = fakeCredit();
+    const [id, next] = f.tasks;
+    credit.send("words");
+    await until(f, credit, () => standsAside(id));
+    expect(await resendOf(f, id)).toMatchObject({ needsFunds: false });
+    credit.send("funds");
+    await until(f, credit, () => credit.sends().includes(f.numbers[1] ?? ""));
+    const from = now;
+    const sends = () => credit.sends().filter((no) => no === f.numbers[0]);
+    const sent = sends().length;
+    while (now < from + 5 * HOUR) {
+      expect(await resendOf(f, id)).toEqual({
+        after: "refused",
+        needsFunds: true,
+        at: null,
+      });
+      // The author is told of the other one: nothing here for the 站长.
+      expect(await forAdmin(f)).toEqual([]);
+      await step(f, credit);
+    }
+    expect(sends()).toHaveLength(sent);
+    credit.send("ok");
+    await until(
+      f,
+      credit,
+      async () => (await row(next)).status === "confirmed",
+    );
+    expect(await resendOf(f, id)).toMatchObject({ needsFunds: false });
+  });
+
+  it("is not in 要处理 for the hours before its result was unknown", async () => {
+    const f = await fixture(2);
+    const credit = fakeCredit();
+    const [id] = f.tasks;
+    // Refused for the day's limit, so known not to be paid; the next day in
+    // unknown words, and the limit is reached again.
+    credit.send("quota");
+    await until(f, credit, () => credit.sends().length > 0);
+    const first = (await row(id)).firstSendAt ?? 0;
+    expect((await row(id)).unknownOutcome).toBe(false);
+    credit.send((no) => (no === f.numbers[0] ? "words" : "quota"));
+    await until(f, credit, async () => (await row(id)).unknownOutcome, 200);
+    await until(
+      f,
+      credit,
+      async () => ((await merchant(f)).quotaUntil ?? 0) > now,
+      200,
+    );
+    const resumes = (await merchant(f)).quotaUntil ?? 0;
+    expect(resumes).toBeGreaterThan(first + 30 * HOUR);
+    credit.send("ok");
+    expect(
+      await toldBefore(
+        f,
+        credit,
+        id,
+        async () => (await row(id)).status === "confirmed",
+      ),
+    ).toBeNull();
+    expect(now).toBeGreaterThan(first + 30 * HOUR);
+  });
+
   it("is in 要处理 once the site has sent it as often as it does, the day's limit or not", async () => {
     const f = await fixture(2);
     const credit = fakeCredit();
@@ -1901,12 +2103,18 @@ describe("让到一边", () => {
     expect((await row(f.tasks[0])).sendBlockReason).toBe("http");
   });
 
-  it.each(["forbidden", "timeout"] as const)(
-    "is in 要处理 three hours on when the site never sends it again, or Credit never answers (%s)",
-    async (answer) => {
+  it.each([
+    ["forbidden", "truth"],
+    ["timeout", "truth"],
+    // Never looked up, so never sent again either.
+    ["timeout", "throttled"],
+  ] as const)(
+    "is in 要处理 three hours on when the site never sends it again, or Credit never answers (%s, %s)",
+    async (answer, lookup) => {
       const f = await fixture(1);
       const credit = fakeCredit();
       credit.send(answer);
+      credit.query(lookup);
       await cycle(f, credit);
       const first = (await row(f.tasks[0])).firstSendAt ?? 0;
       const told = await toldBefore(f, credit, f.tasks[0], () => false);

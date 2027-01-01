@@ -10,7 +10,7 @@ import {
   type PaymentView,
 } from "@hb/contracts";
 import { type ChipTone, paymentTone } from "./hongbao-text";
-import { openingLabel } from "./roster-time";
+import { clockLabel, openingLabel } from "./roster-time";
 
 /** Where a sender tops up the 集市应用 that pays (LINUX DO Credit). */
 export const CREDIT_MERCHANT_URL = "https://credit.linux.do/merchant";
@@ -122,6 +122,23 @@ export function quotaNote(resumeAt?: string) {
   const when = quotaResumeWords(resumeAt);
   return `红包作者今日在 Credit 站的发放额度已用完，系统将${when === "稍后" ? "稍后" : `于${when}`}自动继续发放。`;
 }
+
+/**
+ * A send Credit turned down in words this site does not know: no order was
+ * made (UNKNOWN_REFUSAL_RETRY_MS, apps/api/src/payments/recovery.ts), though
+ * its outcome is kept as unknown until a lookup finds none.
+ */
+export const refusedUnread = (attempt: {
+  operation: string;
+  outcome: string;
+  reason: string | null;
+  httpStatus: number | null;
+}) =>
+  attempt.operation === "send" &&
+  attempt.outcome === "unknown" &&
+  attempt.reason === "http" &&
+  attempt.httpStatus === 400;
+export const REFUSED_UNREAD = "Credit 站没有接受这次发送，原因不明";
 
 export function paymentAttemptOutcome(outcome: string) {
   const labels: Record<string, string> = {
@@ -352,6 +369,41 @@ export function pastPaymentReason(reason: string) {
 export function convertedPayment(payment: Pick<MerchantPayment, "conversion">) {
   const { conversion } = payment;
   return conversion?.role === "payment" || conversion?.via === "direct";
+}
+
+/**
+ * What is said of a payment whose result is unknown and which the site sends
+ * again by itself (`resend`), its sentences without the last mark: 经过 has
+ * them so. Null for any other. A refusal made no order; with no answer
+ * nobody can say so, and it is looked up before it goes again.
+ */
+export function resendNote(
+  { resend }: Pick<MerchantPaymentDetail, "resend">,
+  now = Date.now(),
+): { title: string | null; text: string; step: string } | null {
+  if (!resend) return null;
+  const refused = "Credit 站没有接受上次发送";
+  const unknown = "还不知道上次发送有没有到账";
+  const look = "系统会先查原订单，没查到就再发一次，不会重复付款";
+  if (resend.needsFunds) {
+    const after = resend.after === "unknown" ? unknown : refused;
+    return {
+      title: "商户余额不足，补足以后才能再发",
+      text: `${after}。补足以后，${look}`,
+      step: `${after}。商户余额不足，补足以后才能再发`,
+    };
+  }
+  if (resend.after === "unknown") {
+    const text = `${unknown}，${look}`;
+    return { title: null, text, step: text };
+  }
+  const at = resend.at === null ? Number.NaN : Date.parse(resend.at);
+  const when = at > now ? `约在 ${clockLabel(at, now)} ` : "核对以后";
+  return {
+    title: "上次没有发成，会自动再发一次",
+    text: `${refused}。系统${when}再发，不会重复付款，不用处理`,
+    step: `${refused}，${when}自动再发一次`,
+  };
 }
 
 export function paymentNextAction(action: MerchantPaymentDetail["nextAction"]) {

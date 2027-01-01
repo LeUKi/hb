@@ -391,7 +391,27 @@ export type PaymentAttemptView = {
   startedAt: string;
   finishedAt: string | null;
 };
+/** A payment whose result is unknown, and which the site sends again itself. */
+export type PaymentResend = {
+  /**
+   * What came of its sends. `refused`: Credit turned down the last and made
+   * no order; `unknown`: nobody knows yet whether one of them was paid.
+   */
+  after: "refused" | "unknown";
+  /**
+   * Only once its sender has added LDC to the merchant: Credit refused it, or
+   * the payment the merchant is waiting at, for want of them.
+   */
+  needsFunds: boolean;
+  /** When it goes (ISO); null once that is past, or when nobody can say. */
+  at: string | null;
+};
 export type MerchantPaymentDetail = MerchantPayment & {
+  /**
+   * Absent or null: its result is known, or the site does not count on
+   * sending it again (the rule of 要处理, apps/api/src/payments/queries.ts).
+   */
+  resend?: PaymentResend | null;
   config?: {
     originalClientId: string;
     effectiveClientId: string;
