@@ -56,7 +56,7 @@ import type { ApiBindings } from "../env";
 import { passedCheck, requireCodeHongbao } from "../judge/check";
 import { migrateJudgesOf } from "../judge/judges";
 import { keyNamesOf, saveKeysStatement } from "../judge/keys";
-import { ledgerPool } from "../judge/ledger";
+import { ledgerPool, pendingTotal } from "../judge/ledger";
 import {
   CODE_OPENING_ALLOWED,
   codeOpeningBlocked,
@@ -714,6 +714,11 @@ async function managed(
           ...(judgeRow.pausedAt !== null ? { judgePaused: true as const } : {}),
           ...(pausedByWake(judgeRow)
             ? { judgePausedByWake: true as const }
+            : {}),
+          ...(judgeRow.pausedAt === null &&
+          !isOver(row) &&
+          (await pendingTotal(env, row.id)) !== 0
+            ? { judgePending: true as const }
             : {}),
           ...(judgeRow.sealed && !isOver(row)
             ? { judgeSealed: { held: await sealedInPlay(env, row.id) } }

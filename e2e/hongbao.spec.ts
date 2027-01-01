@@ -1645,7 +1645,7 @@ test.describe("红包页", () => {
     };
     const share = (param: string) =>
       forumShareLink(
-        { id, title: "周末红包", codePrompt: "", param },
+        { id, title: "周末红包", code: { goesOn: "type", prompt: "" }, param },
         { page: `https://hb.lafi.sh/🧧/${code}?p=${param}` },
       );
     await openApp(page);

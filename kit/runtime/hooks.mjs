@@ -42,7 +42,11 @@ export const HOOK_LIMITS = Object.freeze({
   /** A message, from a submission and from the rest. */
   messageCharacters: LIMITS.messageCharacters,
   longMessageCharacters: 200,
-  /** 动态 one run adds, but a submission: its own line alone. */
+  /**
+   * 动态 one run adds, but a submission: its own line alone. The first
+   * written are kept: the rest are left out, as no run is to fail of how many
+   * people it had something to say of.
+   */
   announces: 10,
   /** A person's timers waiting at once, and their reminders. */
   timers: 5,
@@ -348,7 +352,8 @@ function readAlone(raw, name) {
  *   order written, each `{ id, add, settle, state, view, param, message,
  *   notify, last, timers: [{ key, at }], reminders, announce }`.
  * - `state`, `view`, `timer`: `{ keep: true }` or `{ keep: false, value }`;
- *   `notices`, `reveal`: null when not written; `end`.
+ *   `notices`, `reveal`: null when not written; `end`. `unsaid`: how many
+ *   lines of 动态 were left out (HOOK_LIMITS.announces).
  *
  * Whether each may be named is the ledger's (hookPeopleProblem), and what
  * each add moves moveHookMoney's.
@@ -373,6 +378,7 @@ export function readHookAnswer(raw, hook, { selfId, canRetry = false } = {}) {
     notices: null,
     reveal: null,
     end: false,
+    unsaid: 0,
   };
   if (raw.refuse !== undefined) {
     if (hook !== "onUserJoin")
@@ -423,11 +429,11 @@ export function readHookAnswer(raw, hook, { selfId, canRetry = false } = {}) {
       );
   } else {
     reading.others = players.value;
-    if (
-      players.value.filter((person) => person.announce !== undefined).length >
-      HOOK_LIMITS.announces
-    )
-      return invalid(`一次最多写 ${HOOK_LIMITS.announces} 条动态（announce）`);
+    const left = players.value
+      .filter((person) => person.announce !== undefined)
+      .slice(HOOK_LIMITS.announces);
+    for (const person of left) person.announce = undefined;
+    reading.unsaid = left.length;
   }
   const state = readState(raw.state);
   if ("error" in state) return invalid(state.error);

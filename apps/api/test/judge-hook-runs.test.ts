@@ -682,6 +682,28 @@ async function pass(id: string, at: number) {
 }
 
 describe("定时", () => {
+  it("says the first ten lines of 动态 when it has more, and gives everyone theirs", async () => {
+    const id = await open({
+      timer: `return { players: players.map(({ id }, index) => ({ id, add: 1, announce: "第 " + index })) };`,
+    });
+    const { openedAt } = await activityRow(id);
+    for (let count = 0; count < 12; count += 1) await join(id, await actor());
+    await pass(id, openedAt + 90_000);
+    expect(await code(id)).toMatchObject({ paused_at: null });
+    expect((await people(id)).map(({ pending }) => pending)).toEqual(
+      Array.from({ length: 12 }, () => 1),
+    );
+    const { results } = await env.DB.prepare(
+      "SELECT text FROM activity_announcements WHERE activity_id = ? ORDER BY n",
+    )
+      .bind(id)
+      .all<{ text: string }>();
+    expect(results.map(({ text }) => text).slice(-10)).toEqual(
+      Array.from({ length: 10 }, (_, index) => `第 ${index}`),
+    );
+    expect(results.some(({ text }) => text === "第 10")).toBe(false);
+  }, 30_000);
+
   it("runs onHongbaoTimer at its minute, with everyone there, and then the next it asked for", async () => {
     const [one, two] = [await actor(), await actor()];
     const id = await open({

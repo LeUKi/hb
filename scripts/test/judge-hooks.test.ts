@@ -197,7 +197,15 @@ describe("a hook's answer", () => {
         announce: "动态",
       })),
     };
-    expect(read(loud, "onBackendEvent")).toContain("最多写 10 条动态");
+    // As many people as there are may have something said of them: the first
+    // ten are, and the run does not fail of the rest.
+    const heard = reads(loud, "onBackendEvent");
+    expect(heard.unsaid).toBe(1);
+    expect(heard.others.map(({ announce }) => announce)).toEqual([
+      ...Array.from({ length: 10 }, () => "动态"),
+      undefined,
+    ]);
+    expect(reads(many(10), "onBackendEvent").unsaid).toBe(0);
   });
 
   it("may refuse someone who joins, and ask to end again later", () => {

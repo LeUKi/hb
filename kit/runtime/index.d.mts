@@ -261,6 +261,8 @@ export type HookReading = {
   notices: number | null;
   reveal: Record<string, number> | null;
   end: boolean;
+  /** Lines of 动态 left out, past HOOK_LIMITS.announces. */
+  unsaid: number;
 };
 export function readHookAnswer(
   raw: unknown,

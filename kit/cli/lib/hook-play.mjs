@@ -123,6 +123,8 @@ export async function openHookPlay({
         (person) => person.id === write.id,
       )?.amount;
       const moved = move.after !== move.before || write.settle;
+      if (write.announce !== undefined)
+        desk.announce(move.username, at, write.announce);
       if (!own && !moved && !write.message) continue;
       desk.judgments.push({
         who: move.username,
@@ -144,8 +146,6 @@ export async function openHookPlay({
           ? movedOf(move, write.settle ? settled : undefined)
           : {}),
       });
-      if (write.announce !== undefined)
-        desk.announce(move.username, at, write.announce);
     }
     if (self) desk.judged += 1;
     if (!reading.view.keep) desk.viewAt = at;

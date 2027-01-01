@@ -223,6 +223,12 @@ export function openHookGame({ hongbao, seed, values, sandbox, print }) {
         );
       printPerson(print, { write, person, move, notices });
     }
+    if (reading.unsaid > 0)
+      say(
+        print,
+        `  动态一次最多 ${HOOK_LIMITS.announces} 条，后面的 ${reading.unsaid} 条没写进去：人多时挑几条，或者写一条说总数`,
+        "    ",
+      );
     printPublic(print, { view: reading.view });
     for (const line of shownLines(scenario, before.shown)) print(`  ${line}`);
     if (!scenario.ended && scenario.timer !== before.timer)

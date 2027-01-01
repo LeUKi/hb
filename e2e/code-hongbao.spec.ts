@@ -4193,6 +4193,23 @@ test.describe("发红包 · 代码判定", () => {
     ).toBeVisible();
   });
 
+  test("编辑页：有人有待结算就没有提前结束，和有人领取了一样", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    await mockCodeHongbao(page);
+    await mockNoMerchant(page);
+    await mockSenderReads(page, { more: { claimedCount: 0 } });
+    await openApp(page, `${path}/📝`);
+    await expect(page.getByRole("button", { name: "提前结束" })).toBeVisible();
+    await mockSenderReads(page, {
+      more: { claimedCount: 0, judgePending: true },
+    });
+    await openApp(page, `${path}/📝`);
+    await expect(page.getByRole("button", { name: /更多设置/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "提前结束" })).toHaveCount(0);
+  });
+
   test("编辑页（出错暂停后）：提前结束写明待结算的照常发放", async ({
     page,
   }) => {

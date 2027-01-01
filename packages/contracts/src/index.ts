@@ -1190,6 +1190,11 @@ export type ManagedActivity = ActivitySummary & {
   judgePaused?: true;
   judgePausedByWake?: true;
   /**
+   * 代码判定: someone has 待结算 and its code runs, so it cannot be ended
+   * early (multi-prize §4.2), as once someone claimed.
+   */
+  judgePending?: true;
+  /**
    * 封票 and not over (docs/judge-wake-design.md §5). `held`: someone but
    * its sender was judged and its code runs, so it cannot be ended early.
    */

@@ -521,12 +521,22 @@ describe("能赢好几次 (protocol 5)", () => {
 
   it("may not end early once someone has won some", async () => {
     const opened = await open();
+    const pending = async () =>
+      (await getManagedActivity(bindings, opened.id, author.id)).judgePending;
+    expect(await pending()).toBeUndefined();
     await submit(opened.id, await actor(), "add 10");
+    expect(await pending()).toBe(true);
     await expect(
       endActivity(bindings, opened.id, author.id, opened.version),
     ).rejects.toMatchObject({
       message: "已经有人有待结算的奖励，不能提前结束。",
     });
+    await env.DB.prepare(
+      "UPDATE activity_code SET paused_at = ? WHERE activity_id = ?",
+    )
+      .bind(Date.now(), opened.id)
+      .run();
+    expect(await pending()).toBeUndefined();
   });
 
   it("pays each one a 商户 settles as it ends, its sender's own play with no payment", async () => {

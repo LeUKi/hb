@@ -23,8 +23,8 @@ import { StatusChip } from "../ui/status-chip";
 
 /**
  * 提前结束: only while it is running and nobody has claimed or signed up
- * (production's rule); otherwise the people already in would lose out. A
- * 代码判定红包 its code paused may end with claims in: claims wait anyway,
+ * (production's rule), nor has 待结算; otherwise the people already in would
+ * lose out. A 代码判定红包 its code paused may end with claims in: claims wait anyway,
  * and the rest goes back (docs/programmable-hongbao-design.md §3).
  */
 function EndEarly({
@@ -217,12 +217,13 @@ function EditPage({
     archived: activity.status === "archived",
     scheduled,
   });
-  // Nobody in yet (production's rule): ending early takes nothing away. A
-  // 封票 one not once another submitted (docs/judge-wake-design.md §5).
+  // Nobody in yet (production's rule), nor with 待结算: ending early takes
+  // nothing away. A 封票 one not once another submitted (docs/judge-wake-design.md §5).
   const canEnd =
     !draft &&
     !view.endReason &&
     !activity.judgeSealed?.held &&
+    !activity.judgePending &&
     ((activity.claimedCount === 0 &&
       (activity.draw?.registeredCount ?? 0) === 0) ||
       activity.judgePaused === true);
