@@ -395,7 +395,7 @@ function ActionHint({
       <Reveal show={Boolean(standing && !standing.settled)}>
         {standing && (
           <div
-            className="grid justify-items-center gap-1"
+            className="flex flex-col items-center gap-1"
             data-hb-part="standing"
           >
             {/* Read out as a time changes it while they watch. */}

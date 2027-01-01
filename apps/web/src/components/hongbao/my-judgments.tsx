@@ -189,7 +189,7 @@ export function JudgmentRow({
       <Squircle radius={12}>
         <div
           className={cn(
-            "grid gap-0.5 px-3.5 py-2.5 transition-colors duration-300",
+            "flex flex-col gap-0.5 px-3.5 py-2.5 transition-colors duration-300",
             !latest ? "bg-fill" : won ? "bg-success-soft" : "bg-fill-2",
             pending && "loading-sheen loading-sheen-gold",
           )}

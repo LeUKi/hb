@@ -70,7 +70,7 @@ function TestRow({ kind }: { kind: Kind }) {
           ? "正在测试 Cap 验证…"
           : "正在测试 Cloudflare 验证…";
   return (
-    <div className="grid gap-2">
+    <div className="flex flex-col gap-2">
       <Button size="sm" className="w-fit" onClick={start}>
         测试 {names[kind]}
       </Button>
