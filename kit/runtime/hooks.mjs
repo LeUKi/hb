@@ -46,7 +46,7 @@ export const HOOK_LIMITS = Object.freeze({
   announces: 10,
   /** A person's timers waiting at once, and their reminders. */
   timers: 5,
-  reminders: 20,
+  reminders: 120,
   reminderTitleCharacters: 20,
   /** What names a timer or a reminder. */
   keyCharacters: 32,

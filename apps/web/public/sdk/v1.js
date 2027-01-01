@@ -310,12 +310,12 @@
       return ask("share", text !== undefined ? { text } : {});
     },
     /**
-     * 请红包页让看的人给这个红包预留微通知，一共留到 count 条（1–20，已经预留的算在内）；
+     * 请红包页让看的人给这个红包预留微通知，一共留到 count 条（1–120，已经预留的算在内）；
      * 要在他点了网页里的按钮时调用，先参加过才行。够了直接回；不够就弹窗，他点了才预留。
      */
     async reserve(count) {
-      if (!Number.isInteger(count) || count < 1 || count > 20)
-        throw new TypeError("hb.reserve：条数要是 1–20 的整数");
+      if (!Number.isInteger(count) || count < 1 || count > 120)
+        throw new TypeError("hb.reserve：条数要是 1–120 的整数");
       if (navigator.userActivation && !navigator.userActivation.isActive)
         throw failure(
           "no_gesture",
@@ -336,20 +336,20 @@
         : [];
     },
     /**
-     * 替看的人打开或关掉一条提醒，或者几条一起（写成数组，最多 20 条）；要在他点了网页里的按钮时
+     * 替看的人打开或关掉一条提醒，或者几条一起（写成数组，最多 120 条）；要在他点了网页里的按钮时
      * 调用。打开的到时间私信他，每条用 1 条微通知：预留的够就直接打开，不够就弹窗，他点了才预留，
-     * 几条一起也只弹一次。
+     * 几条一起也只弹一次。他可以先打开最近的几条，这时 missing 是还差几条。
      */
     async remind(key, on = true) {
       const keys = Array.isArray(key) ? [...new Set(key)] : [key];
       if (
         !keys.length ||
-        keys.length > 20 ||
+        keys.length > 120 ||
         keys.some((one) => typeof one !== "string" || !one) ||
         typeof on !== "boolean"
       )
         throw new TypeError(
-          "hb.remind：要写成 hb.remind(提醒的 key, true 或 false)，几条一起写成 hb.remind([key, key])，最多 20 条",
+          "hb.remind：要写成 hb.remind(提醒的 key, true 或 false)，几条一起写成 hb.remind([key, key])，最多 120 条",
         );
       if (navigator.userActivation && !navigator.userActivation.isActive)
         throw failure(

@@ -1,4 +1,4 @@
-import { formatCount, JUDGE_NOTICES_MAX, judgeNoticesFit } from "@hb/contracts";
+import { formatCount, judgeNoticesFit, MINI_PERMIT_MAX } from "@hb/contracts";
 import { useAtomValue } from "jotai";
 import { useEffect, useRef } from "react";
 import {
@@ -14,6 +14,7 @@ import { openingLabel } from "../../lib/roster-time";
 import { useSettledPress } from "../../lib/use-settled-press";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
+import { Reveal } from "../ui/reveal";
 import {
   AddNoticesLink,
   AddNoticesSteps,
@@ -30,6 +31,7 @@ function useNow(request: JudgeNoticesRequest | null):
   | (Pick<JudgeNoticesRequest, "need" | "usable" | "missing" | "kept"> & {
       free: number;
       fit: number;
+      able?: number;
     })
   | null {
   const asking = request !== null && request.missing > 0;
@@ -48,7 +50,7 @@ function useNow(request: JudgeNoticesRequest | null):
     // Not offered any more: tried again, it is told so.
     const view = reminded.data;
     if (!asking || !view || reminded.dataUpdatedAt < request.at)
-      return { ...request, free: 0, fit: 0 };
+      return { ...request, free: 0, fit: 0, able: reminder.able };
     const { next, need = request.need } = view;
     if (!next) return { ...request, missing: 0, free: 0, fit: 0 };
     const usable = next.reserved + next.fit;
@@ -59,6 +61,7 @@ function useNow(request: JudgeNoticesRequest | null):
       missing: Math.max(0, need - usable),
       free: next.free,
       fit: next.fit,
+      able: view.able ?? 0,
     };
   }
   // Counted before this was answered: the answer is the newer word.
@@ -156,6 +159,10 @@ export function JudgeNoticesDialog() {
   const set = kept ? "再预留" : "预留";
   const need = formatCount(wanted - (kept ?? 0));
   const [agree, settled] = useSettledPress(request !== null);
+  // Of several reminders, as many as there are 微通知 for, the soonest first.
+  const able = reminder && short && left > 0 ? (now?.able ?? 0) : 0;
+  const ableSaid = useRef(1);
+  if (able > 0) ableSaid.current = able;
   const usable = formatCount((shown?.usable ?? 0) - (kept ?? 0));
   const close = () => request?.resolve(false);
   return (
@@ -204,7 +211,7 @@ export function JudgeNoticesDialog() {
               // Those of theirs that will not last to it do not count here.
               count={
                 reminder
-                  ? Math.min(JUDGE_NOTICES_MAX, wanted + lapsing)
+                  ? Math.min(MINI_PERMIT_MAX, wanted + lapsing)
                   : wanted || 1
               }
             >
@@ -235,6 +242,26 @@ export function JudgeNoticesDialog() {
       }
     >
       {reminder && <ReminderList list={reminder.list} />}
+      <Reveal show={able > 0}>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm text-ink-2">
+            现在够打开最近的 {formatCount(ableSaid.current)} 条
+          </p>
+          <Button
+            ref={agree}
+            size="sm"
+            className="shrink-0"
+            {...(sending
+              ? { "aria-disabled": true }
+              : settled(() => {
+                  reminder?.first(able);
+                  request?.resolve(true);
+                }))}
+          >
+            先打开这 {formatCount(ableSaid.current)} 条
+          </Button>
+        </div>
+      </Reveal>
       {short ? (
         <AddNoticesSteps
           missing={said.current}

@@ -397,13 +397,17 @@ export function useRemindForPage() {
     if (!user) return notReminded("login");
     let failed = false;
     let last: { need: number; missing: number; usable: number } | null = null;
-    let list: { title: string; at: number }[] = [];
+    let list: { key: string; title: string; at: number }[] = [];
+    /** Those to turn on: of several, the first alone if they choose so. */
+    let asked = keys;
+    /** How many would have been on with all of them. */
+    let whole = 0;
     try {
       for (;;) {
         let view: RemindersView | null = null;
         try {
           view = await put<RemindersView>(remindersPath(activityId), {
-            keys,
+            keys: asked,
             on,
             ...(last && { reserve: true }),
           });
@@ -421,7 +425,9 @@ export function useRemindForPage() {
           void queryClient.invalidateQueries({
             queryKey: ["notices", user.id],
           });
-          return { saved: true, on };
+          const left =
+            whole - view.reminders.filter((reminder) => reminder.on).length;
+          return { saved: true, on, ...(left > 0 && { missing: left }) };
         }
         const need: number = view?.need ?? last?.need ?? 1;
         const kept: number = next?.reserved ?? need - (last?.missing ?? 1);
@@ -429,15 +435,23 @@ export function useRemindForPage() {
         last = { need, missing: need - kept, usable };
         if (view)
           list = view.reminders
-            .filter((one) => !one.on && keys.includes(one.key))
-            .map(({ title, at }) => ({ title, at }));
+            .filter((one) => !one.on && asked.includes(one.key))
+            .map(({ key, title, at }) => ({ key, title, at }));
         const agreed = await askJudgeNotices(store, {
           activityId,
           need,
           usable,
           missing: Math.max(0, need - usable),
           kept,
-          reminder: { keys, list },
+          reminder: {
+            keys: asked,
+            list,
+            able: view?.able ?? 0,
+            first: (count) => {
+              whole = Math.max(whole, need);
+              asked = list.slice(0, count).map(({ key }) => key);
+            },
+          },
           ...(failed && { error: watchWords.failed }),
         });
         failed = false;

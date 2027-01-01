@@ -7,6 +7,7 @@ import {
   type ActivityInput,
   encodeActivityEmoji,
   type JudgeNoticesView,
+  MINI_PERMIT_MAX,
   type MiniExtras,
   type PublicActivity,
 } from "@hb/contracts";
@@ -1410,7 +1411,7 @@ describe("someone judged here with none left set aside", () => {
     // Pressed twice, one all the same.
     await put(id, person, { reserved: 1 });
     expect(await kept(person.id)).toEqual({ any: 2, [`judge:${id}`]: 1 });
-    for (const reserved of [0, 1.5, 21])
+    for (const reserved of [0, 1.5, 121])
       expect((await put(id, person, { reserved })).status).toBe(400);
     // Whoever has not submitted is asked for all of them, then.
     expect(await view(id, stranger)).toMatchObject({
@@ -1465,6 +1466,9 @@ describe("someone judged here with none left set aside", () => {
       }>;
     expect((await page(3)).missing).toBe(2);
     expect((await page(1)).missing).toBe(0);
+    // A reminder each round takes more than one puts in at a time.
+    expect((await page(55)).missing).toBe(54);
+    expect((await page(9_999)).missing).toBeLessThanOrEqual(MINI_PERMIT_MAX);
     // The first is for the next time alone, and takes the sooner to lapse.
     await put(id, person, { reserved: 1 });
     await fill(person.id, "any", 1, { days: 20 });

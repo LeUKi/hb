@@ -14,7 +14,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Info } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { activityCode } from "../../lib/activity-route";
 import { cn } from "../../lib/cn";
 import { focusLost } from "../../lib/focus";
@@ -281,6 +281,9 @@ function Pool({
   );
 }
 
+/** Reminders shown before 展开全部: a 玩法 may have one for each round. */
+const FOLDED = 5;
+
 const reminderId = ({ activityId, key }: MyReminder) => `${activityId} ${key}`;
 
 /**
@@ -293,6 +296,8 @@ function Reminders({ list }: { list: MyReminder[] }) {
   const [known, setKnown] = useState(list);
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const [expanded, setExpanded] = useState(false);
+  const moreId = useId();
   const here = new Set(list.map(reminderId));
   const shown = [
     ...list,
@@ -320,44 +325,65 @@ function Reminders({ list }: { list: MyReminder[] }) {
         setFailed(mark(id, true));
       });
   };
+  const row = (one: MyReminder) => {
+    const id = reminderId(one);
+    return (
+      <Switch
+        key={id}
+        checked={!off.has(id)}
+        onChange={(on) => press(one, on)}
+        label={one.title}
+        description={
+          failed.has(id) ? (
+            "没有保存，请稍后再试。"
+          ) : (
+            <>
+              <time dateTime={new Date(one.at).toISOString()}>
+                {openingLabel(one.at)}
+              </time>
+              {" · "}
+              <Link
+                to="/🧧/$code"
+                params={{ code: activityCode(one.activityId) }}
+                className="rounded-[4px] underline decoration-line-strong underline-offset-4 hover:decoration-current"
+              >
+                {one.hongbao}
+              </Link>
+            </>
+          )
+        }
+      />
+    );
+  };
+  const folds = shown.length > FOLDED;
   return (
     <PageSection
       id="reminders"
       title="打开的提醒"
       description="你在附带网页里打开的，到时间私信你，每条用 1 条为这个红包预留的微通知。"
     >
-      <Panel className="grid gap-4 p-5">
-        {shown.map((one) => {
-          const id = reminderId(one);
-          return (
-            <Switch
-              key={id}
-              checked={!off.has(id)}
-              onChange={(on) => press(one, on)}
-              label={one.title}
-              description={
-                failed.has(id) ? (
-                  "没有保存，请稍后再试。"
-                ) : (
-                  <>
-                    <time dateTime={new Date(one.at).toISOString()}>
-                      {openingLabel(one.at)}
-                    </time>
-                    {" · "}
-                    <Link
-                      to="/🧧/$code"
-                      params={{ code: activityCode(one.activityId) }}
-                      className="rounded-[4px] underline decoration-line-strong underline-offset-4 hover:decoration-current"
-                    >
-                      {one.hongbao}
-                    </Link>
-                  </>
-                )
-              }
-            />
-          );
-        })}
+      <Panel className="grid p-5">
+        <div className="grid gap-4">{shown.slice(0, FOLDED).map(row)}</div>
+        {folds && (
+          <Reveal show={expanded}>
+            <div id={moreId} className="grid gap-4 pt-4">
+              {shown.slice(FOLDED).map(row)}
+            </div>
+          </Reveal>
+        )}
       </Panel>
+      {folds && (
+        <Button
+          variant="quiet"
+          size="sm"
+          className="justify-self-center"
+          aria-expanded={expanded}
+          aria-controls={moreId}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? "收起" : `展开全部 ${formatCount(shown.length)} 条`}
+        </Button>
+      )}
     </PageSection>
   );
 }

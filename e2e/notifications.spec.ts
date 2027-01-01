@@ -662,6 +662,70 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
   });
 });
 
+test("打开了几十条提醒：先写最近的 5 条，其余展开才看得到，里面的也能关", async ({
+  page,
+}) => {
+  await mockSession(page, viewer);
+  const activityId = crypto.randomUUID();
+  const at = Date.now() + 3_600_000;
+  const all: MyReminder[] = Array.from({ length: 55 }, (_, index) => ({
+    key: `r${index + 1}`,
+    at: at + index * 1_800_000,
+    title: `第 ${index + 1} 回合`,
+    activityId,
+    hongbao: "得寸进尺",
+  }));
+  await page.route("**/api/me/notifications", (route) =>
+    route.fulfill({
+      json: {
+        availability: "ok",
+        switches: Object.fromEntries(
+          NOTICE_CATEGORIES.map((category) => [category, true]),
+        ) as Record<NoticeCategory, boolean>,
+        groups: { judge: false, points: false },
+        recent: [],
+        reminders: all,
+        mini: {
+          ready: 55,
+          free: 0,
+          soonest: at,
+          reserved: [
+            {
+              for: { kind: "judge", id: activityId },
+              count: 55,
+              title: "得寸进尺",
+            },
+          ],
+        },
+      } satisfies NoticeSettingsView,
+    }),
+  );
+  const sent: unknown[] = [];
+  await page.route(
+    `**/api/activities/${activityId}/reminders`,
+    async (route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: { reminders: [] } satisfies RemindersView,
+      });
+    },
+  );
+  await openApp(page, "/notifications");
+  const list = page.getByRole("region", { name: "打开的提醒" });
+  await expect(list.getByRole("switch")).toHaveCount(5);
+  await expect(list.getByRole("switch").last()).toHaveAccessibleName(
+    "第 5 回合",
+  );
+  await list.getByRole("button", { name: "展开全部 55 条" }).focus();
+  await shot(page, "reminders-many");
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("switch")).toHaveCount(55);
+  await list.getByRole("switch", { name: "第 55 回合" }).click();
+  await expect.poll(() => sent).toEqual([{ keys: ["r55"], on: false }]);
+  await list.getByRole("button", { name: "收起" }).click();
+  await expect(list.getByRole("switch")).toHaveCount(5);
+});
+
 test("打开的提醒：写着哪个红包、什么时候发；关掉后还在，能再打开；没保存就退回来", async ({
   page,
 }) => {

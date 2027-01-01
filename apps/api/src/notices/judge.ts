@@ -130,6 +130,7 @@ const OFFERED = `EXISTS(SELECT 1 FROM judge_timers r
  * any more (toldLast), and offers them no reminder. What a newcomer is asked
  * for may be 0 by now, so having been told before counts too. With hooks it may tell them something with no
  * time to come at all: then, or with the next too far off, both are the same.
+ * (`+enabled`: by their own few rows, not past everyone else's reminders.)
  */
 export async function nextTold(
   env: ApiBindings,
@@ -139,7 +140,7 @@ export async function nextTold(
 ) {
   const next = await env.DB.prepare(
     `SELECT COALESCE((SELECT due_at FROM judge_wakes WHERE activity_id=?1 AND ran_at IS NULL AND failure IS NULL),
-         (SELECT MIN(due_at) FROM judge_timers WHERE activity_id=?1 AND enabled=1 AND user_id IN ('',?2) AND kind<>'raise'
+         (SELECT MIN(due_at) FROM judge_timers WHERE activity_id=?1 AND +enabled=1 AND user_id IN ('',?2) AND kind<>'raise'
            AND (kind='reminder' OR ${runsFullSql("?1")}=0))) AS at,
        a.deadline, c.hooks IS NOT NULL AS hooks
      FROM code_judge_people p JOIN activity_code c ON c.activity_id=p.activity_id JOIN activities a ON a.id=p.activity_id

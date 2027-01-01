@@ -262,9 +262,12 @@ export const notReserved = (
  */
 export type PageRemindReason = PageReserveReason | "gone";
 
-/** `on`: whether it is turned on now. */
+/**
+ * `on`: whether it is turned on now. `missing`: of several, only the first
+ * are, as they chose with too few 微通知 for all: this many more it takes.
+ */
 export type PageRemindResult =
-  | { saved: true; on: boolean }
+  | { saved: true; on: boolean; missing?: number }
   | {
       saved: false;
       reason: PageRemindReason;

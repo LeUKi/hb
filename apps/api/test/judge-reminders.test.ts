@@ -1,8 +1,13 @@
 import { env, runInDurableObject } from "cloudflare:test";
-import type { NoticeSettingsView, RemindersView } from "@hb/contracts";
+import {
+  type NoticeSettingsView,
+  REMINDERS_MAX,
+  type RemindersView,
+} from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import type { ApiBindings } from "../src/env";
+import { nextDueSql } from "../src/judge/timers";
 import { nextTold } from "../src/notices/judge";
 import { sweepPermits } from "../src/notices/mini";
 import { handleNoticeBatch } from "../src/notices/outbox";
@@ -93,6 +98,10 @@ const offering = (
 const one = (key: string, at: string, title = "开打") =>
   `{ key: "${key}", at: ${at}, title: "${title}", message: "${title}啦" }`;
 
+/** One each round, `r1` the first of them, as `n` of `i` has their order. */
+const rounds = (count: number, n: string, every: number) =>
+  `Array.from({ length: ${count} }, (_, i) => ${n}).map((n) => ({ key: "r" + n, at: at + n * ${every}, title: "第 " + n + " 回合", message: "快开始了" }))`;
+
 async function ask<T>(user: Actor | null, path: string) {
   const response = await app.request(
     `${origin}/api${path}`,
@@ -179,6 +188,62 @@ describe("a reminder (docs/judge-hooks-design.md §5)", () => {
     expect(await turn(id, other, "a")).toMatchObject({
       status: 404,
       error: { code: "REMINDER_NOT_FOUND" },
+    });
+  });
+
+  it("is one of up to 120, the soonest kept, and not read past by what runs next", async () => {
+    const user = await actor();
+    const id = await offering(rounds(130, "130 - i", HOUR));
+    await join(id, user);
+    const { reminders } = await read(id, user);
+    expect(reminders.map(({ key }) => key)).toEqual(
+      Array.from({ length: REMINDERS_MAX }, (_, i) => `r${i + 1}`),
+    );
+    await fill(user, `judge:${id}`, REMINDERS_MAX);
+    const view = await turn(
+      id,
+      user,
+      reminders.map(({ key }) => key),
+    );
+    expect(on(view)).toHaveLength(REMINDERS_MAX);
+    const next = await env.DB.prepare(
+      `SELECT ${nextDueSql("a.id")} AS at FROM activities a WHERE a.id=?`,
+    )
+      .bind(id)
+      .all<{ at: number | null }>();
+    expect(next.results).toEqual([{ at: null }]);
+    expect(next.meta.rows_read).toBeLessThan(10);
+  });
+
+  it("is turned on for the first of several, as many as there are 微通知 for", async () => {
+    const user = await actor();
+    const id = await offering(rounds(30, "i + 1", DAY / 2));
+    await join(id, user);
+    const keys = Array.from({ length: 30 }, (_, i) => `r${i + 1}`);
+    const first = (count: number) => keys.slice(0, count);
+    expect(await turn(id, user, keys)).toMatchObject({ need: 30, able: 0 });
+    // Four last past the 7th (3.5 days) and not the 8th, three past them all.
+    await fill(user, "any", 4, 4 * DAY);
+    await fill(user, "any", 3);
+    const short = await turn(id, user, keys, { on: true, reserve: true });
+    expect(short).toMatchObject({
+      need: 30,
+      next: { reserved: 0, free: 7, fit: 3 },
+      able: 7,
+    });
+    expect(on(short)).toEqual([]);
+    const some = await turn(id, user, first(7), { on: true, reserve: true });
+    expect(some).toMatchObject({ status: 200 });
+    expect(some).not.toHaveProperty("next");
+    expect(on(some)).toEqual(first(7));
+    expect(await kept(user)).toEqual({ [`judge:${id}`]: 7 });
+    // Beside those on already, two more; each more takes them past the end.
+    await fill(user, "any", 2);
+    expect(await read(id, user, ...keys)).toMatchObject({ need: 30, able: 2 });
+    expect(await read(id, user, ...first(9))).toMatchObject({
+      need: 9,
+      next: { reserved: 7, fit: 2 },
+      able: 2,
     });
   });
 

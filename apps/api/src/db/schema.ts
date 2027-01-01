@@ -3298,7 +3298,11 @@ export const judgeTimers = sqliteTable(
     primaryKey({
       columns: [table.activityId, table.userId, table.kind, table.key],
     }),
-    // What is next in one 红包, and the five-minute sweep's.
+    // What is next to run in one 红包, past however many reminders are on
+    // before it; what is next of all, and the five-minute sweep's.
+    index("judge_timers_run_idx")
+      .on(table.activityId, table.dueAt)
+      .where(sql`${table.kind} <> 'reminder'`),
     index("judge_timers_next_idx")
       .on(table.activityId, table.dueAt)
       .where(sql`${table.enabled} = 1`),

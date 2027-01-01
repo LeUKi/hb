@@ -1,0 +1,1 @@
+CREATE INDEX `judge_timers_run_idx` ON `judge_timers` (`activity_id`,`due_at`) WHERE "judge_timers"."kind" <> 'reminder';

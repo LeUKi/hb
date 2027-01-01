@@ -3,7 +3,6 @@
 // a released version shows a new use as it is.
 
 import {
-  JUDGE_NOTICES_MAX,
   judgeNoticesFit,
   MINI_NOTICE_TEMPLATE,
   MINI_PERMIT_MAX,
@@ -267,7 +266,8 @@ export async function noticeAddOf(
           [each],
           "离下次更新还有 30 天以上，今天增加的到那时已经过期，过些天再来。",
         );
-      const wanted = wantedOf(asked.n, JUDGE_NOTICES_MAX);
+      // For its reminders, those of theirs that lapse too soon count on top.
+      const wanted = wantedOf(asked.n, MINI_PERMIT_MAX);
       const fit = judgeNoticesFit(stand, wanted);
       return page(
         { kind: "judge", id: activity.id },

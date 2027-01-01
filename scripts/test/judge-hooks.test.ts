@@ -304,7 +304,9 @@ describe("what a run moves", () => {
       title: "开打",
       message: "还有 10 分钟开打",
     });
-    const list = Array.from({ length: 24 }, (_, index) => reminder(index - 1));
+    const list = Array.from({ length: HOOK_LIMITS.reminders + 4 }, (_, index) =>
+      reminder(index - 1),
+    );
     const kept = keptReminders(list, { now: NOON, endsAt: END });
     expect(kept.reminders).toHaveLength(HOOK_LIMITS.reminders);
     expect(kept.reminders[0]).toMatchObject({ key: "r1", at: NOON + MINUTE });
@@ -1414,11 +1416,12 @@ describe("npm run page with hooks", () => {
         need: 1,
         kept: 0,
         title: "最后一小时",
+        keys: ["last"],
       });
       // Several at once are asked for once, those gone left out.
       expect(
         await ask("/api/remind", { ...remind, keys: ["last", "gone"] }),
-      ).toEqual({ need: 1, kept: 0, title: null });
+      ).toEqual({ need: 1, kept: 0, title: null, keys: ["last"] });
       expect((await of("/api/reminders", "小明"))[0].on).toBe(false);
       expect(await ask("/api/remind", { ...remind, reserve: true })).toEqual({
         saved: true,
@@ -1429,6 +1432,61 @@ describe("npm run page with hooks", () => {
         /^提醒 小明（.*，微通知还剩 0 条）：山芋快凉了$/,
       );
       expect(await of("/api/reminders", "小明")).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("keeps each 120 reminders, turns on the soonest alone, and tells them all", async () => {
+    const dir = kit("potato", {
+      "judge.js": `export const meta = { name: "一回合一条" };
+export function onUserJoin({ player, now }) {
+  const reminders = Array.from({ length: 120 }, (_, n) => ({
+    key: "r" + (n + 1),
+    at: now + (n + 1) * 60_000,
+    title: "第 " + (n + 1) + " 回合",
+    message: "第 " + (n + 1) + " 回合开始了",
+  }));
+  return { players: [{ id: player.id, add: 1, reminders }] };
+}
+export function onUserSubmit({ player }) {
+  return { players: [{ id: player.id, message: "收到" }] };
+}`,
+      "simulate.json": JSON.stringify({
+        steps: [{ hook: "onUserJoin", who: "小明" }],
+      }),
+    });
+    mkdirSync(join(dir, "page"));
+    writeFileSync(join(dir, "page/index.html"), "<!doctype html>");
+    const { page, ask, of } = await play(dir);
+    try {
+      const everyone = ["小明", "小红", "小李", "小王", "小张"];
+      const keysOf = async (who: string, on: boolean) =>
+        (await of("/api/reminders", who))
+          .filter((reminder: { on: boolean }) => reminder.on === on)
+          .map(({ key }: { key: string }) => key);
+      for (const who of everyone) await ask("/api/join", { who });
+      const keys = await keysOf("小明", false);
+      expect(keys).toHaveLength(120);
+      // Too few for all of them: the soonest, as the site offers.
+      const some = { who: "小明", keys: keys.slice(0, 11), on: true };
+      await ask("/api/remind", { ...some, reserve: true });
+      expect(await keysOf("小明", true)).toEqual(keys.slice(0, 11));
+      // What the rest takes, and which those are.
+      expect(await ask("/api/remind", { ...some, keys })).toMatchObject({
+        need: 120,
+        kept: 11,
+        keys: keys.slice(11),
+      });
+      for (const who of everyone)
+        await ask("/api/remind", { who, keys, on: true, reserve: true });
+      // All 600 come due before the deadline, none of them a run.
+      const { state } = await ask("/api/end", {});
+      const told = state.wakes.filter(({ text }: { text: string }) =>
+        text.startsWith("提醒 "),
+      );
+      expect(told.at(-1).text).toContain("第 120 回合开始了");
+      expect(state.paused).toBe(false);
     } finally {
       await page.close();
     }

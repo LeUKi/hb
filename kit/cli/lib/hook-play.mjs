@@ -67,16 +67,20 @@ export async function openHookPlay({
   const nextReminder = () => {
     let first = null;
     if (!scenario.ended && !scenario.ending)
+      // Each has theirs soonest first.
       for (const person of scenario.people.values())
-        for (const reminder of person.reminders)
-          if (!first || reminder.at < first.at)
-            first = {
-              at: reminder.at,
-              person,
-              reminder,
-              on: isOn(person.user.id, reminder.key),
-            };
-    return first;
+        if (
+          person.reminders[0] &&
+          (!first || person.reminders[0].at < first.at)
+        )
+          first = { at: person.reminders[0].at, person };
+    if (!first) return null;
+    const [reminder] = first.person.reminders;
+    return {
+      ...first,
+      reminder,
+      on: isOn(first.person.user.id, reminder.key),
+    };
   };
   const TIMERS = {
     onHongbaoTimer: () => "红包定时",
@@ -193,7 +197,7 @@ export async function openHookPlay({
 
   /** Everything due by now, in its turn, before anything else happens. */
   const catchUp = async () => {
-    for (let count = 0; !desk.paused; count += 1) {
+    for (let count = 0; !desk.paused; ) {
       const timer = nextTimer(scenario, desk.clock());
       const reminder = nextReminder();
       const first =
@@ -209,6 +213,7 @@ export async function openHookPlay({
           `定时已经执行了 ${TIMER_RUNS} 次，后面的不执行了：重新开始再试`,
         );
       } else {
+        count += 1;
         const ran = await run(first.hook, { at: first.at });
         if (ran.problem) stop();
       }
@@ -333,9 +338,9 @@ export async function openHookPlay({
         : [];
     },
     /**
-     * hb.remind(): `{ saved, on }`, why not, or `{ need, kept }`: how many
-     * 微通知 it takes in all, to be asked for first (`reserve`). Those of
-     * several that are gone are left out.
+     * hb.remind(): `{ saved, on }`, why not, or `{ need, kept, keys }`: how
+     * many 微通知 it takes in all, to be asked for first (`reserve`), and for
+     * which, the soonest first. Those of several that are gone are left out.
      */
     remind: (who, wanted, on, reserve) => {
       const person = desk.personOf(who);
@@ -357,6 +362,7 @@ export async function openHookPlay({
             need,
             kept,
             title: wanted.length > 1 ? null : found[0].title,
+            keys: found.map(({ key }) => key).filter((key) => !keys.has(key)),
           };
         notices.reserve(id, need);
         for (const key of all) keys.add(key);

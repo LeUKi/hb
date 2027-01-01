@@ -38,8 +38,9 @@ export const runsFullSql = (id: string) =>
     AND EXISTS(SELECT 1 FROM (SELECT n, bytes FROM judge_wakes WHERE activity_id = ${id} ORDER BY n DESC LIMIT 1) last_run
       WHERE last_run.n >= ${RUNS_ALWAYS} OR last_run.bytes > ${RUN_SMALL})), 0)`;
 
+/** `kind <> 'reminder'`: by judge_timers_run_idx, which has no others. */
 const firstOfSql = (id: string, kinds: string) =>
-  `(SELECT MIN(due_at) FROM judge_timers WHERE activity_id = ${id} AND enabled = 1 AND kind IN (${kinds}) AND ${runsFullSql(id)} = 0)`;
+  `(SELECT MIN(due_at) FROM judge_timers WHERE activity_id = ${id} AND kind <> 'reminder' AND kind IN (${kinds}) AND ${runsFullSql(id)} = 0)`;
 
 /** The first of its 时间表 a hook runs at, no reminder; null for none. */
 export const firstTimerSql = (id: string) =>

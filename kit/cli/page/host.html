@@ -570,13 +570,17 @@
         const ask = { who: seat.who, keys, on };
         let answer = await api("/api/remind", ask);
         if (answer.need) {
-          const { need, kept, title } = answer;
+          const { need, kept, title, keys: off } = answer;
+          // On the site, with too few for all, the first of them alone.
+          const some = Math.floor(off.length / 2);
           const each = `${need} 条提醒，每条用 1 条微通知${kept ? `，已预留 ${kept} 条` : ""}。`;
           const agreed = await dialog(seat, `预留 ${need - kept} 条微通知`,
             `${title === null ? `打开这些提醒，到时间会私信你。打开以后一共 ${each}` : need > 1 ? `打开“${title}”的提醒，到时间会私信你。连它一共 ${each}` : `打开“${title}”的提醒，到时间会私信你，用 1 条。`}（模拟器里每个人都有够用的；网站上不够的在这里去小程序增加）`,
-            [["先不要", false], [`预留 ${need - kept} 条`, true, true]]);
+            [["先不要", false], ...(some ? [[`当作不够，先打开最近的 ${some} 条`, "some"]] : []), [`预留 ${need - kept} 条`, true, true]]);
           if (!agreed) return not("notices", { missing: need - kept });
-          answer = await api("/api/remind", { ...ask, reserve: true });
+          const first = agreed === "some";
+          answer = await api("/api/remind", { ...ask, ...(first && { keys: off.slice(0, some) }), reserve: true });
+          if (first && answer.saved) answer.missing = off.length - some;
         }
         await refreshAll();
         return answer.saved ? answer : not(answer.reason);

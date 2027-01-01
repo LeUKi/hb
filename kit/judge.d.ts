@@ -850,7 +850,7 @@ export interface PlayerAnswer {
   timers?: Record<string, number | null>;
   /**
    * 这个人以后能收到哪些提醒：只发私信，不执行代码，要玩家自己在网页上打开才发。
-   * 写了就整个换掉；只留时间最近的 20 条
+   * 写了就整个换掉；只留时间最近的 120 条
    */
   reminders?: {
     key: string;

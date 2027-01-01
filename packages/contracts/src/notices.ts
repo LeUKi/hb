@@ -210,15 +210,20 @@ export type MyReminder = Pick<JudgeReminder, "key" | "at" | "title"> & {
  * someone signed out or not playing there, none. With `?key=`, once or more,
  * and as PUT /api/activities/:id/reminders is answered, where they stand with
  * those: `need` 微通知 set aside in all to have them on beside those that are,
- * `next` as JudgeNoticesView has it (`reserved` only those that do for them).
+ * `next` as JudgeNoticesView has it (`reserved` only those that do for them),
+ * `able` how many of those, the soonest first, there are enough for now.
  */
 export type RemindersView = {
   reminders: JudgeReminder[];
   need?: number;
   next?: NonNullable<JudgeNoticesView["next"]>;
+  able?: number;
 };
-/** The most reminders one person has in a 红包. */
-export const REMINDERS_MAX = 20;
+/**
+ * The most reminders one person has in a 红包 (kit/runtime HOOK_LIMITS): one
+ * for each round of a 玩法 that takes days.
+ */
+export const REMINDERS_MAX = 120;
 export const reminderKeysSchema = z
   .array(z.string().min(1).max(64))
   .min(1)
@@ -320,8 +325,11 @@ export type JudgeNoticesView = {
   /** Asked for and not set aside: this many 微通知 are missing. */
   short?: number;
 };
-/** The most set aside for one 红包's 判定器, as many as it may ask for. */
-export const JUDGE_NOTICES_MAX = 20;
+/**
+ * The most set aside for one 红包's 判定器: one for each reminder. What it may
+ * ask of a newcomer is less (JUDGE_LIMITS.notices).
+ */
+export const JUDGE_NOTICES_MAX = REMINDERS_MAX;
 /**
  * PUT /api/activities/:id/judge-notices: at least this many set aside for it
  * in all, by someone judged there. Never fewer than there are: 取消预留 gives

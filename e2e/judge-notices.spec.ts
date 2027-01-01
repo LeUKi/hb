@@ -307,6 +307,13 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
                   fit: state.free,
                   more: state.free,
                 },
+                able: Math.max(
+                  0,
+                  Math.min(
+                    off.length,
+                    off.length - (need - state.reserved - state.free),
+                  ),
+                ),
               }
             : {}),
         } satisfies RemindersView,
@@ -728,17 +735,17 @@ test.describe("判定器微通知", () => {
     await expect(more).toBeFocused();
   });
 
-  test("想多留几条：一条条加，按下去时按钮说正在预留；够 20 条就不能再加；不够的去小程序，写一共要几条", async ({
+  test("想多留几条：一条条加，按下去时按钮说正在预留；够 120 条就不能再加；不够的去小程序，写一共要几条", async ({
     page,
   }) => {
     const state = await mockWakeHongbao(page, {
       ...joined(),
       free: 1,
-      reserved: 18,
+      reserved: 118,
     });
     await openApp(page, path);
     const watch = page.locator("[data-hb-part=judge-watch]");
-    await expect(watch).toContainText(some(18));
+    await expect(watch).toContainText(some(118));
     const more = watch.getByRole("button");
     let go = () => {};
     state.hold = new Promise((resolve) => {
@@ -748,16 +755,16 @@ test.describe("判定器微通知", () => {
     await expect(more).toHaveText("正在预留…");
     await expect(more).toHaveAttribute("aria-disabled", "true");
     go();
-    await expect(watch).toContainText(some(19));
+    await expect(watch).toContainText(some(119));
 
     await more.click();
     const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
     await expect(
       dialog.getByRole("link", { name: "打开小程序" }),
-    ).toHaveAttribute("href", /for=judge.*n%3D20|for%3Djudge.*n%3D20|n=20/);
+    ).toHaveAttribute("href", /for=judge.*n%3D120|for%3Djudge.*n%3D120|n=120/);
     state.free = 1;
     await expect(dialog).toBeHidden({ timeout: 10_000 });
-    await expect(watch).toContainText("已预留 20 条，最多这么多");
+    await expect(watch).toContainText("已预留 120 条，最多这么多");
     await expect(more).toHaveAttribute("aria-disabled", "true");
     const { reads } = state;
     await more.click({ force: true });
@@ -933,6 +940,71 @@ test.describe("判定器微通知", () => {
     expect(await several).toEqual({ saved: true, on: true });
     expect(state.reminders.map(({ on }) => on)).toEqual([true, true]);
     expect(state.reserved).toBe(2);
+  });
+
+  test("附带网页一次打开很多条提醒：不够时能先打开最近的几条，加了几条就跟着变；网页拿到还差几条", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      reserved: 2,
+      free: 11,
+    });
+    state.judge = { ...state.judge, hooks: true, joins: true };
+    delete state.judge.wakeAt;
+    state.reminders = Array.from({ length: 55 }, (_, index) => ({
+      key: `r${index + 1}`,
+      at: lastDay.at + index * 1_800_000,
+      title: `第 ${index + 1} 回合`,
+      message: `第 ${index + 1} 回合快开始了。`,
+      on: index < 2,
+    }));
+    const game = await openGame(page);
+    await expect.poll(() => game.me()).toMatchObject({ pending: "0.00" });
+    const all = game.remind(state.reminders.map(({ key }) => key));
+    const dialog = page.getByRole("dialog", {
+      name: "打开提醒，还差 42 条微通知",
+    });
+    await expect(dialog).toContainText(
+      "打开后共 55 条提醒，已预留 2 条，你有 11 条可用，还差 42 条。第 3 回合",
+    );
+    await expect(dialog).toContainText("还有 48 条现在够打开最近的 11 条");
+    await expect(
+      dialog.getByRole("link", { name: "去小程序增加" }),
+    ).toHaveAttribute("href", /&for=judge&n=55$/);
+    await expect(
+      dialog.getByRole("button", { name: "先打开这 11 条" }),
+    ).toBeVisible();
+    await page.waitForTimeout(400);
+    await shot(page, "remind-first");
+    // One more, added in the 小程序 meanwhile.
+    state.free = 12;
+    await page
+      .getByRole("button", { name: "先打开这 12 条" })
+      .click({ timeout: 15_000 });
+    expect(await all).toEqual({ saved: true, on: true, missing: 41 });
+    await expect(page.getByRole("dialog", { name: /^打开提醒/ })).toBeHidden();
+    expect(state.reminders.map(({ on }) => on)).toEqual(
+      state.reminders.map((_, index) => index < 14),
+    );
+    expect([state.reserved, state.free]).toEqual([14, 0]);
+
+    // With none at all, there is nothing to turn on first.
+    await page.waitForTimeout(800);
+    const rest = game.remind(["r20", "r21"]);
+    const none = page.getByRole("dialog", {
+      name: "打开提醒，还差 2 条微通知",
+    });
+    await expect(none).toBeVisible();
+    await expect(none.getByRole("button", { name: /^先打开这/ })).toHaveCount(
+      0,
+    );
+    await none.getByRole("button", { name: "先不要" }).click();
+    expect(await rest).toEqual({
+      saved: false,
+      reason: "notices",
+      missing: 2,
+    });
   });
 
   test("判定器给自己定的时间：红包页写“你的记录下次更新”，附带网页从 hb.me() 拿到", async ({

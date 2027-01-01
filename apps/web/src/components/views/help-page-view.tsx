@@ -195,8 +195,8 @@ const aiPrompt = (
    - 分回合、到时间揭晓的玩法：用公开数据里的时间和 hb.now() 倒数，数到 0 写“正在揭晓”，等 hb.on("view") 收到新的再换，不要自己当作已经揭晓；网页重新显示出来时再读一次 hb.view()。想更热闹（谁在线、扔表情），网页连自己的后端，但没揭晓的选择绝不发给它，输赢和钱只认判定器。
    - await hb.identity({ nonce }) 拿一个红包站签名的身份令牌，见第 8 条。
    - await hb.share({ text }) 在看的人点了按钮时请红包页弹出分享窗口：text 是一行字（最多 60 个字），放在分享内容的第一行。链接后面的 ?p= 由判定器定：它给这个人写 player.param（1–64 个字母、数字、- 或 _），他用红包页的「分享」或 hb.share() 分享时链接都带上 ?p=<param>；别人从这个链接打开、提交时，判定器从 submission.param 读到。分不分享由看的人自己定；没弹出时 reason 是 away、busy。
-   - await hb.reserve(count) 在看的人点了按钮时请他给这个红包预留微通知（有新消息时私信他，每次用 1 条），一共留到 count 条（1–20，已经预留的算在内）；让人自己挑哪几场要提醒时用。够了马上回，不够红包页弹窗，他点了才留。留好了是 { reserved: true, notices }，再用 hb.submit() 把勾了哪几场交给判定器；reserved 是 false 时别交，reason 是 notices 就是他关掉了。hb.me() 的 notices 是他现在预留了几条，null 是之后不会再通知他，这时别放预留的按钮。
-   - await hb.reminders() 是判定器给他写好的提醒 [{ key, at, title, message, on }]，在他点了按钮时用 await hb.remind(key, on) 打开或关掉，几条一起写成 hb.remind([key, key])，打开一条用 1 条微通知，不够时红包页会弹窗。
+   - await hb.reserve(count) 在看的人点了按钮时请他给这个红包预留微通知（有新消息时私信他，每次用 1 条），一共留到 count 条（1–120，已经预留的算在内）；让人自己挑哪几场要提醒时用。够了马上回，不够红包页弹窗，他点了才留。留好了是 { reserved: true, notices }，再用 hb.submit() 把勾了哪几场交给判定器；reserved 是 false 时别交，reason 是 notices 就是他关掉了。hb.me() 的 notices 是他现在预留了几条，null 是之后不会再通知他，这时别放预留的按钮。
+   - await hb.reminders() 是判定器给他写好的提醒 [{ key, at, title, message, on }]，在他点了按钮时用 await hb.remind(key, on) 打开或关掉，几条一起写成 hb.remind([key, key])，打开一条用 1 条微通知，不够时红包页会弹窗，几条一起打开时他可以先打开最近的几条。
    - 判定器可以让发红包的人在网页上填参数（judge.js 的 form，见 ${origin}/help/code 的参数）。这个网页在发红包填参数时用弹窗打开，不在红包页旁边：一打开就调用 await hb.form()，拿到 { values, problems, hongbao, version, theme }；await hb.setParams({ key: 值 }) 改，回 { problems }；hb.on("form", fn) 听别处的改动和判定器检查的结果。别的方法在那里都用不了；在红包页旁边 hb.form() 是 null。做法和一个完整的网页见 AGENTS.md 的“用网页填参数”。
    - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
    - 开发包（npx degit LeUKi/hb/kit）里有网页模板 page/index.html、SDK 的类型 page/hb.d.ts、本地的模拟器（npm run page，宽屏、手机、多人三种布局；npm run page -- --shot 截宽屏和手机五张图、列出网页报错，改完网页跑一次）和数字炸弹、刮刮乐两个样例。

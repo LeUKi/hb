@@ -17,9 +17,15 @@ export type JudgeNoticesRequest = JudgeNoticesNeeded & {
   kept?: number;
   /**
    * hb.remind(): the reminders they are for, and what each is called and
-   * when it comes; nothing else about them is told.
+   * when it comes; nothing else about them is told. With too few for all of
+   * them, the first `able` may be turned on alone (`first`, then agreed).
    */
-  reminder?: { keys: string[]; list: { title: string; at: number }[] };
+  reminder?: {
+    keys: string[];
+    list: { title: string; at: number }[];
+    able: number;
+    first: (count: number) => void;
+  };
   /** hb.reserve(): what they have is still being read; nothing to agree to. */
   reading?: boolean;
   /** The last try was not saved. */

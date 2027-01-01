@@ -5,11 +5,12 @@
 // the code changes them, and they go as their person is settled or the 红包
 // ends.
 
-import type {
-  JudgeReminder,
-  MyReminder,
-  ReminderInput,
-  RemindersView,
+import {
+  type JudgeReminder,
+  MINI_PERMIT_MAX,
+  type MyReminder,
+  type ReminderInput,
+  type RemindersView,
 } from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
@@ -59,7 +60,8 @@ async function comingOf(
  * 微通知 that lasts to its time and a while on: so for any time, as many of
  * those set aside have to last past it as there are reminders from then on.
  * `missing` more do, that last as long as the last of them (`until`). One so
- * far off that a 微通知 given today lapses before it is not counted.
+ * far off that a 微通知 given today lapses before it is not counted. With too
+ * few for all, the first of them may do (`able`).
  */
 async function standing(
   env: ApiBindings,
@@ -69,10 +71,10 @@ async function standing(
   keys: string[],
   now: number,
 ) {
-  const wanted = reminders
-    .filter((one) => one.on || keys.includes(one.key))
-    .map(({ at }) => at + OPENING_ROOM_MS)
-    .filter((until) => !tooFarForNew(until, now));
+  const near = reminders.filter(
+    ({ at }) => !tooFarForNew(at + OPENING_ROOM_MS, now),
+  );
+  const asked = near.filter((one) => !one.on && keys.includes(one.key));
   const { all, kept, free } = await lastingOf(
     env,
     userId,
@@ -81,16 +83,35 @@ async function standing(
   );
   const lasting = (times: number[], until: number) =>
     times.filter((time) => time > until).length;
-  const missing = Math.max(
-    0,
-    ...wanted.map(
-      (until) =>
-        wanted.filter((other) => other >= until).length - lasting(kept, until),
-    ),
-  );
-  const until = Math.max(now, ...wanted);
-  const fit = lasting(free, until);
-  const need = wanted.length;
+  /** With the first `count` of those asked for. */
+  const withFirst = (count: number) => {
+    const some = new Set(asked.slice(0, count));
+    const wanted = near
+      .filter((one) => one.on || some.has(one))
+      .map(({ at }) => at + OPENING_ROOM_MS);
+    const until = Math.max(now, ...wanted);
+    return {
+      need: wanted.length,
+      until,
+      missing: Math.max(
+        0,
+        ...wanted.map(
+          (one) =>
+            wanted.filter((other) => other >= one).length - lasting(kept, one),
+        ),
+      ),
+      fit: lasting(free, until),
+    };
+  };
+  const { need, until, missing, fit } = withFirst(asked.length);
+  // One more takes one more, and has the others last as long: halved down to.
+  let able = missing > fit ? 0 : asked.length;
+  for (let over = asked.length; over - able > 1 && missing > fit; ) {
+    const half = Math.floor((able + over) / 2);
+    const some = withFirst(half);
+    if (some.missing > some.fit) over = half;
+    else able = half;
+  }
   return {
     missing,
     until,
@@ -99,6 +120,7 @@ async function standing(
     view: {
       need,
       next: { reserved: need - missing, free: free.length, fit, more: fit },
+      able,
     },
   };
 }
@@ -234,7 +256,7 @@ export async function myReminders(
      JOIN activities a ON a.id=t.activity_id JOIN activity_code c ON c.activity_id=t.activity_id
      WHERE p.user_id=?1 AND p.settled_at IS NULL AND t.kind='reminder' AND t.enabled=1 AND t.due_at>?2
        AND ${TELLING}
-     ORDER BY t.due_at, t.activity_id, t.key LIMIT 200`,
+     ORDER BY t.due_at, t.activity_id, t.key LIMIT ${MINI_PERMIT_MAX}`,
   )
     .bind(userId, now)
     .all<MyReminder>();
