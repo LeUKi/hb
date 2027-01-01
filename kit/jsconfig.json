@@ -3,6 +3,7 @@
     "checkJs": true,
     "allowJs": true,
     "noEmit": true,
+    "strict": false,
     "target": "es2022",
     "module": "esnext",
     "moduleResolution": "bundler",

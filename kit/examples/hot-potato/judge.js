@@ -11,8 +11,9 @@
 // 金额都是整数，单位是分。
 
 const MINUTE = 60_000;
-/** 网站停过机，晚了 1 分钟以上才到这里：那段时间谁也扔不出去，再给 5 分钟。 */
-const GRACE = 5 * MINUTE;
+/** 网站停过机，晚了 1 分钟以上才执行到：那段时间谁也扔不出去，从现在起再给 5 分钟。 */
+const GRACE = 5;
+const late = (at, now) => now - at > MINUTE;
 
 export const meta = {
   name: "烫手山芋",
@@ -198,14 +199,15 @@ export function onUserSubmit({ player, input, params, hongbao, state, now }) {
 /** @type {import("../../judge").OnUserTimer} */
 export function onUserTimer(given, { random }) {
   const { timers, players, params, hongbao, state, now } = given;
+  // 一起到时间的，有一个晚了就都多给，不让其中一个先炸
+  if (timers.some(({ due }) => late(due[0].at, now))) {
+    const at = until(now, GRACE);
+    const why = `网站停过机，多给你 ${GRACE} 分钟`;
+    const more = ({ player }) => hand(state, player.id, at, why, hongbao);
+    return { state, players: timers.map(more), view: shown(state) };
+  }
   const writes = [];
-  const late = ({ due }) => now - due[0].at > MINUTE;
-  for (const { player } of timers.filter(late))
-    writes.push(
-      hand(state, player.id, now + GRACE, "网站停过机，多给你 5 分钟", hongbao),
-    );
-  const blown = timers.filter((one) => !late(one));
-  for (const { player } of blown) {
+  for (const { player } of timers) {
     delete state.holders[player.id];
     writes.push({
       id: player.id,
@@ -216,11 +218,11 @@ export function onUserTimer(given, { random }) {
     });
   }
   // 几个山芋同一分钟炸，一次执行里都落到别人手上；没人能接，就等下一个来的人。
-  const burnt = new Set(blown.map(({ player }) => player.id));
+  const burnt = new Set(timers.map(({ player }) => player.id));
   const free = players
     .map(({ id }) => id)
     .filter((id) => !burnt.has(id) && !(id in state.holders));
-  for (const id of random.shuffle(free).slice(0, blown.length))
+  for (const id of random.shuffle(free).slice(0, timers.length))
     writes.push(
       hand(state, id, until(now, params.hold), "炸完落到了你手上", hongbao),
     );
@@ -228,14 +230,15 @@ export function onUserTimer(given, { random }) {
 }
 
 /** @type {import("../../judge").OnHongbaoRaise} */
-export function onHongbaoRaise({ raises, hongbao, state }) {
+export function onHongbaoRaise({ raises, hongbao, state, now }) {
   const [first] = raises;
   const n = raises.length;
   const why = `${first.username}${n > 1 ? ` 等 ${n} 笔` : " "}加注，多给你 ${n} 分钟`;
+  const from = (at) => (late(at, now) ? until(now, GRACE) : at);
   return {
     state,
     players: Object.entries(state.holders).map(([id, at]) => ({
-      ...hand(state, Number(id), at + n * MINUTE, why, hongbao),
+      ...hand(state, Number(id), from(at) + n * MINUTE, why, hongbao),
       notify: false,
     })),
     view: shown(state),

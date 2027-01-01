@@ -66,6 +66,7 @@ export const hongbao = {
 /**
  * 规则：player 猜了 input，返回给这个人的那一项。猜中了，state.left 减一。
  * unclaimed 是现在还能分的，最后一份拿走剩下的全部。
+ * @returns {import("../../judge").PlayerAnswer}
  */
 function check({ player, input, params, state, unclaimed }) {
   const n = Number(input);

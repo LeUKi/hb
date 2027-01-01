@@ -82,7 +82,10 @@ const money = (hb, v) => {
   return `${(v * Number(step)).toFixed(digits)} ${hb.unit ?? "LDC"}`;
 };
 
-/** 用 LDC 商户发的红包，每人默认最多 800 LDC：超出的部分红包站加不上 */
+/**
+ * 用 LDC 商户发的红包，每人默认最多 800 LDC，超出的部分红包站加不上。check 看不到有没有
+ * 打开“单份可以超过 800 LDC”，所以这个玩法都按 800 算
+ */
 const MOST_LDC = 80_000;
 
 export function check(params, hb) {
@@ -92,7 +95,7 @@ export function check(params, hb) {
     ? [
         {
           key: "prize",
-          message: `每局奖励 × 每人几局是 ${money(hb, most(params))}，每人最多 800 LDC`,
+          message: `每局奖励 × 每人几局是 ${money(hb, most(params))}，这个玩法每人最多 800 LDC`,
         },
       ]
     : [];

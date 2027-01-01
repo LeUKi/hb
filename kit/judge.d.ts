@@ -24,6 +24,13 @@ export type Json =
   | Json[]
   | { [key: string]: Json };
 
+/**
+ * 给到代码里的 state、后端推送的 data：就是你自己存的、自己的后端发来的，没有是 null。
+ * 里面有什么由你定，所以编辑器不检查
+ */
+// biome-ignore lint/suspicious/noExplicitAny: 是什么样子只有写判定器的人知道
+export type Given = any;
+
 /** 以前的写法：judge() 收到的第一个参数，这一次提交。 */
 export interface Submission {
   /** 领的人输入的：已去掉首尾空白，1–200 个字 */
@@ -97,13 +104,13 @@ export interface Submission {
     at: number;
   }[];
   /** 代码上次存的，整个红包共用一份，最开始是 null */
-  state: Json;
+  state: Given;
   /** 这次提交的人自己的：待结算、判定器给他存的状态和只给他看的数据 */
   player: {
     /** 待结算（分），从 0 开始 */
     pending: number;
     /** 判定器上次给他存的，最开始是 null；只有判定器看得到 */
-    state: Json;
+    state: Given;
     /** 只给他看的数据，最开始是 null */
     view: View | null;
   };
@@ -275,7 +282,8 @@ export type ParamValue =
   | null
   | string[]
   | Record<string, string | number | null>[];
-export type Params = Record<string, ParamValue>;
+/** 按 meta.params 的声明校验过，每个是 ParamValue；是哪一种看你的声明，编辑器不检查 */
+export type Params = Record<string, Given>;
 
 /** 每个参数都能写的。 */
 interface ParamBase {
@@ -611,7 +619,7 @@ export type Setup = (
 /** wake() 收到的第一个参数。 */
 export interface WakeInput {
   /** 代码上次存的，同 submission.state */
-  state: Json;
+  state: Given;
   params: Params;
   /**
    * 真正开始跑的时间，网站停过机时比定的晚：晚得多，先给大家补时间再揭晓（见 AGENTS.md
@@ -634,7 +642,7 @@ export interface WakePlayer {
    * 判定器给他存的，同 submission.player.state，还没存过是 null。wake() 改不了它：
    * 里面记上是第几回合，才分得出是不是这一回合的
    */
-  state: Json;
+  state: Given;
 }
 
 /** wake() 里给一个人的。不能只结算他一个，也改不了他的 player.state、player.view。 */
@@ -719,7 +727,7 @@ export interface HookPlayer {
   /** 待结算（分） */
   pending: number;
   /** 代码上次给这个人存的，最开始是 null */
-  state: Json;
+  state: Given;
 }
 
 /** 事件处理函数收到的红包。金额都是整数分；三方积分红包是多少个最小单位。 */
@@ -761,7 +769,7 @@ export interface HookInput {
   params: Params;
   hongbao: HookHongbao;
   /** 代码上次存的，整个红包共用一份，最开始是 null */
-  state: Json;
+  state: Given;
   /** 已经结算、领到钱的，按结算的先后 */
   claims: Submission["claims"];
 }
@@ -812,7 +820,7 @@ export interface BackendEvent {
   type: string;
   /** 红包站收下的时间 */
   at: number;
-  data: Json;
+  data: Given;
 }
 
 export interface BackendEventInput extends PlayersInput {

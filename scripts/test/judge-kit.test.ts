@@ -1871,7 +1871,7 @@ describe("kit/examples", () => {
     expect(check(params, { ...pool, unit: "LDC" })).toEqual([
       {
         key: "prize",
-        message: "每局奖励 × 每人几局是 1000.00 LDC，每人最多 800 LDC",
+        message: "每局奖励 × 每人几局是 1000.00 LDC，这个玩法每人最多 800 LDC",
       },
     ]);
     expect(check(params, { ...pool, unit: "🐟" })).toEqual([]);
@@ -4402,4 +4402,64 @@ describe("npm run page --shot", () => {
     expect(lines).toContain("✓ 网页没有报错，请求都加载成功");
     expect(lines.at(-1)).toBe("没有发现问题：看看五张图，宽屏和手机都对就行");
   }, 120_000);
+});
+
+describe("examples/hot-potato after the site was down", () => {
+  it("counts a raise from now, as the potato was due while nobody could throw it", async () => {
+    const { onHongbaoRaise } = await import(
+      pathToFileURL(join(kitDir, "examples/hot-potato/judge.js")).href
+    );
+    const raised = (due: string) => {
+      const now = Date.parse("2026-10-24T12:15:00+08:00");
+      const [holder] = onHongbaoRaise({
+        now,
+        raises: [{ id: 3, username: "小李", amount: 500, at: now - 300_000 }],
+        hongbao: { endsAt: now + 3_600_000 },
+        state: { names: { 2: "小红" }, holders: { 2: Date.parse(due) } },
+      }).players;
+      return new Date(holder.timers.potato).toISOString().slice(11, 16);
+    };
+    expect(raised("2026-10-24T12:12:00+08:00")).toBe("04:21");
+    expect(raised("2026-10-24T12:18:00+08:00")).toBe("04:19");
+  });
+});
+
+describe("the kit's types", () => {
+  it("find nothing to mark in the template, the examples and the manual's code, as an editor reads them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-types-"));
+    made.push(dir);
+    for (const file of ["judge.d.ts", "modules.d.ts", "judge.js"])
+      cpSync(join(kitDir, file), join(dir, file));
+    const examples = readdirSync(join(kitDir, "examples")).filter((name) =>
+      existsSync(join(kitDir, "examples", name, "judge.js")),
+    );
+    for (const name of examples)
+      writeFileSync(
+        join(dir, `${name}.js`),
+        readFileSync(join(kitDir, "examples", name, "judge.js"), "utf8")
+          // Beside judge.d.ts here, as an example copied over judge.js is.
+          .replaceAll('import("../../judge")', 'import("./judge")'),
+      );
+    const manual = readFileSync(join(kitDir, "AGENTS.md"), "utf8");
+    const typed = [...manual.matchAll(/```js\n(.*?)```/gs)]
+      .map(([, code]) => code ?? "")
+      .filter((code) => code.includes('import("./judge")'));
+    expect(typed.length).toBeGreaterThan(5);
+    for (const [index, code] of typed.entries())
+      writeFileSync(join(dir, `manual-${index + 1}.js`), code);
+    const config = JSON.parse(
+      readFileSync(join(kitDir, "jsconfig.json"), "utf8"),
+    );
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ ...config, include: ["*.js", "modules.d.ts"] }),
+    );
+    let said = "";
+    try {
+      execFileSync(join(root, "node_modules/.bin/tsc"), ["-p", dir]);
+    } catch (error) {
+      said = String((error as { stdout?: Buffer }).stdout);
+    }
+    expect(said).toBe("");
+  }, 60_000);
 });
