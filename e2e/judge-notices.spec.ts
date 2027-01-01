@@ -70,6 +70,8 @@ type State = {
   free: number;
   lasting: number;
   reserved: number;
+  /** How far the site's clock is behind this one. */
+  behind?: number;
   standing: MyStanding | null;
   judgments: MyJudgment[];
   /** What each claim sent. */
@@ -314,6 +316,7 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
                     off.length - (need - state.reserved - state.free),
                   ),
                 ),
+                now: Date.now() - (state.behind ?? 0),
               }
             : {}),
         } satisfies RemindersView,
@@ -971,6 +974,34 @@ test.describe("判定器微通知", () => {
     expect(
       state.reminders.filter(({ on }) => on).map(({ key }) => key),
     ).toEqual(["r2", "r3"]);
+  });
+
+  test("这台手机的时钟快几分钟：最近的一条其实还没到点，照样先打开它", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      reserved: 0,
+      free: 2,
+      behind: 10 * 60_000,
+    });
+    state.judge = { ...state.judge, hooks: true, joins: true };
+    delete state.judge.wakeAt;
+    state.reminders = Array.from({ length: 5 }, (_, index) => ({
+      key: `r${index + 1}`,
+      at: index === 0 ? Date.now() - 300_000 : lastDay.at + index * 1_800_000,
+      title: `第 ${index + 1} 回合`,
+      message: `第 ${index + 1} 回合快开始了。`,
+      on: false,
+    }));
+    const game = await openGame(page);
+    await expect.poll(() => game.me()).toMatchObject({ pending: "0.00" });
+    const all = game.remind(state.reminders.map(({ key }) => key));
+    await page.getByRole("button", { name: "先打开这 2 条" }).click();
+    expect(await all).toMatchObject({ saved: true, on: true, missing: 3 });
+    expect(
+      state.reminders.filter(({ on }) => on).map(({ key }) => key),
+    ).toEqual(["r1", "r2"]);
   });
 
   test("附带网页一次打开很多条提醒：不够时能先打开最近的几条，加了几条就跟着变；网页拿到还差几条", async ({

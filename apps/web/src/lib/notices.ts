@@ -398,6 +398,8 @@ export function useRemindForPage() {
     let failed = false;
     let last: { need: number; missing: number; usable: number } | null = null;
     let list: { key: string; title: string; at: number }[] = [];
+    /** How far this clock is ahead of the site's. */
+    let ahead = 0;
     /** Those to turn on: of several, the first alone if they choose so. */
     let asked = keys;
     /** How many would have been on with all of them. */
@@ -433,10 +435,12 @@ export function useRemindForPage() {
         const kept: number = next?.reserved ?? need - (last?.missing ?? 1);
         const usable: number = next ? kept + next.fit : (last?.usable ?? need);
         last = { need, missing: need - kept, usable };
-        if (view)
+        if (view) {
           list = view.reminders
             .filter((one) => !one.on && asked.includes(one.key))
             .map(({ key, title, at }) => ({ key, title, at }));
+          ahead = view.now ? Date.now() - view.now : 0;
+        }
         const agreed = await askJudgeNotices(store, {
           activityId,
           need,
@@ -449,7 +453,8 @@ export function useRemindForPage() {
             able: view?.able ?? 0,
             first: (count) => {
               // Not one that came due while the dialog was open.
-              const coming = list.filter(({ at }) => at > Date.now());
+              const now = Date.now() - ahead;
+              const coming = list.filter(({ at }) => at > now);
               whole = Math.max(whole, need - (list.length - coming.length));
               asked = (coming.length > 0 ? coming : list)
                 .slice(0, count)

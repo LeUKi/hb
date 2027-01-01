@@ -121,6 +121,7 @@ async function standing(
       need,
       next: { reserved: need - missing, free: free.length, fit, more: fit },
       able,
+      now,
     },
   };
 }
@@ -245,7 +246,11 @@ export async function turnReminders(
   }
 }
 
-/** All of theirs turned on and still to come, for /notifications. */
+/**
+ * All of theirs turned on and still to come, for /notifications. Read from
+ * the 红包 they are playing (claimed=0 is code_judge_people_user_idx's), not
+ * from everyone's still to come.
+ */
 export async function myReminders(
   env: ApiBindings,
   userId: string,
@@ -255,7 +260,8 @@ export async function myReminders(
     `SELECT t.activity_id AS activityId, a.title AS hongbao, t.key, t.due_at AS at, t.title
      FROM code_judge_people p JOIN judge_timers t ON t.activity_id=p.activity_id AND t.user_id=p.user_id
      JOIN activities a ON a.id=t.activity_id JOIN activity_code c ON c.activity_id=t.activity_id
-     WHERE p.user_id=?1 AND p.settled_at IS NULL AND t.kind='reminder' AND t.enabled=1 AND t.due_at>?2
+     WHERE p.user_id=?1 AND p.claimed=0 AND p.settled_at IS NULL
+       AND t.kind='reminder' AND +t.enabled=1 AND t.due_at>?2
        AND ${TELLING}
      ORDER BY t.due_at, t.activity_id, t.key LIMIT ${MINI_PERMIT_MAX}`,
   )

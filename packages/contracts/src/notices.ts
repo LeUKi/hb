@@ -212,12 +212,14 @@ export type MyReminder = Pick<JudgeReminder, "key" | "at" | "title"> & {
  * those: `need` 微通知 set aside in all to have them on beside those that are,
  * `next` as JudgeNoticesView has it (`reserved` only those that do for them),
  * `able` how many of those, the soonest first, there are enough for now.
+ * `now` is the site's clock then: a phone's own may be minutes off.
  */
 export type RemindersView = {
   reminders: JudgeReminder[];
   need?: number;
   next?: NonNullable<JudgeNoticesView["next"]>;
   able?: number;
+  now?: number;
 };
 /**
  * The most reminders one person has in a 红包 (kit/runtime HOOK_LIMITS): one
