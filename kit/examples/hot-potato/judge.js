@@ -2,7 +2,7 @@
 // 待结算的一半，山芋落到下一个人手上。红包结束时，没被炸过的人平分剩下的。
 // 配套的网页在 page/index.html。
 //
-// 用事件处理函数写的（见 AGENTS.md 的“事件处理函数”），没有自己的后端：
+// 用事件处理函数写的（见 AGENTS.md 的“写判定器”），没有自己的后端：
 // - onUserJoin 点「开」参加；onUserSubmit 把山芋扔给谁。
 // - onUserTimer 每个人自己的倒数，到时间网站自动执行。
 // - onHongbaoRaise 有人加注，拿着山芋的人各多 1 分钟。
@@ -79,7 +79,7 @@ const clock = (at) =>
     minute: "2-digit",
   });
 
-/** 山芋到这个人手上：定好几点炸，私信他。比截止时间晚的定时不会执行。 */
+/** 山芋到这个人手上：定好几点炸，发私信。到截止时间或更晚的定时不会执行。 */
 function hand(state, id, at, why, { endsAt }) {
   state.holders[id] = at;
   return {
@@ -144,7 +144,7 @@ export function onUserJoin({ player, params, hongbao, state, now }) {
         add: state.each,
         state: { burnt: 0 },
         announce: "来了",
-        // 只发私信，不执行代码；要他自己在网页上打开。
+        // 只发私信，不执行代码；要玩家自己在网页上打开。
         reminders: [
           {
             key: "end",

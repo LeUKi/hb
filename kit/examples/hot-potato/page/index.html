@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  烫手山芋的附带网页：谁拿着山芋、还有多久炸；山芋在自己手上时，点一个人就扔给他。
+  烫手山芋的附带网页：谁拿着山芋、还有多久炸；山芋在自己手上时，点一个人就扔过去。
   名单用 hb.people()，谁拿着用判定器的公开数据（view.data.holders），自己的倒数用
   hb.me().timers，参加用 hb.join()，扔用 hb.submit(编号)，提醒用 hb.reminders() 和
   hb.remind()。本地看：npm run page -- examples/hot-potato
@@ -93,7 +93,7 @@
       /** 自己拿着山芋时几点炸；没拿着是 undefined。 */
       const myPotato = () =>
         me?.signedIn && me.timers.find(({ key }) => key === "potato")?.at;
-      /** 山芋刚到他手上：原来没有，或者扔出去又回来了，时间变了。 */
+      /** 山芋刚到自己手上：原来没有，或者扔出去又回来了，时间变了。 */
       const newPotato = (had) => Boolean(myPotato()) && myPotato() !== had;
 
       function draw() {
@@ -177,7 +177,7 @@
         say("正在提交…");
         try {
           const result = await run();
-          // 回复比山芋晚到：山芋已经在他手上了，这句也过时了。
+          // 回复比山芋晚到：山芋已经在自己手上了，这句也过时了。
           if (result.judged && newPotato(had)) say("");
           else say(result.judged ? (result.reply ?? "") : failed(result));
         } finally {
@@ -186,7 +186,7 @@
         }
       }
 
-      /** 判定器写给他的提醒：打开了的，到时间私信他。 */
+      /** 判定器写给这个人的提醒：打开了的，到时间发私信。 */
       async function drawReminders() {
         const list = await hb.reminders();
         $("reminders").replaceChildren(

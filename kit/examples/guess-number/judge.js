@@ -1,7 +1,7 @@
 // 猜数字：发红包的人定最大值和答案，从 1 猜到最大，猜中的领一份。
 // - 答案结束后公开（revealAtEnd）：开放时只公布封存值。
-// - 每人最多猜几次也是参数：平台不限次数，代码按 user.attempts 自己数；
-//   次数用完就给他结算（没领到）。
+// - 每人最多猜几次也是参数：红包站不限次数，代码按 player.attempts 自己数；
+//   次数用完就结算，没领到。
 // - 回复“大了”“小了”和还能猜几次；奖池按“几个人能领”平均分，猜中就结算，
 //   分完红包自动结束。
 // 金额都是整数，单位是分。
@@ -65,29 +65,24 @@ export function check(params) {
     : [];
 }
 
-/**
- * @param {import("../../judge").Submission} submission
- * @param {import("../../judge").Tools} tools
- * @returns {import("../../judge").Verdict}
- */
-export function judge(submission, tools) {
-  const { input, user } = submission;
-  const { max, answer, tries, winners } = /** @type {Guess} */ (
-    submission.params
-  );
-  if (user.attempts >= tries)
-    return { message: `已经猜了 ${tries} 次，不能再猜了` };
+/** @type {import("../../judge").OnUserSubmit} */
+export function onUserSubmit({ input, player, params }, tools) {
+  const { max, answer, tries, winners } = /** @type {Guess} */ (params);
+  // 写给提交的这个人：加多少、结不结算、回复什么
+  const me = (item) => ({ players: [{ id: player.id, ...item }] });
+  if (player.attempts >= tries)
+    return me({ message: `已经猜了 ${tries} 次，不能再猜了` });
   const guess = /^\d+$/.test(input) ? Number(input) : 0;
   if (guess < 1 || guess > max)
-    return { message: `请输入 1 到 ${max} 之间的整数` };
+    return me({ message: `请输入 1 到 ${max} 之间的整数` });
   if (guess === answer)
-    return {
+    return me({
       add: tools.money.even(winners),
       settle: true,
       message: "猜中了！",
-    };
-  const left = tries - user.attempts - 1;
+    });
+  const left = tries - player.attempts - 1;
   const hint = guess > answer ? "大了" : "小了";
-  if (left > 0) return { message: `${hint}，还能猜 ${left} 次` };
-  return { settle: true, message: `${hint}，次数用完了` };
+  if (left > 0) return me({ message: `${hint}，还能猜 ${left} 次` });
+  return me({ settle: true, message: `${hint}，次数用完了` });
 }

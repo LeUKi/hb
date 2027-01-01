@@ -1,7 +1,7 @@
 // 按等级发：按 LINUX DO 信任等级发不同的金额，可以再加一个口令。
 // - 每个等级一个金额参数，不填就是这个等级不发。
 // - 填了口令，输入要和它一样（不分大小写和全半角）才发。
-// - 平台会把金额拉进这一份能发的范围（见 AGENTS.md 的“金额怎么发”）。
+// - 奖池剩下的不够这个金额，就领到剩下的全部（见 AGENTS.md 的“钱怎么算”）。
 // 金额都是整数个最小单位（LDC 和🐟是分）；金额都从参数来，写了 meta.points，三方积分红包也能用。
 
 export const meta = {
@@ -42,25 +42,23 @@ export function check(params) {
     : [];
 }
 
-/**
- * @param {import("../../judge").Submission} submission
- * @param {import("../../judge").Tools} tools
- * @returns {import("../../judge").Verdict}
- */
-export function judge(submission, tools) {
-  const { input, user, params } = submission;
+/** @type {import("../../judge").OnUserSubmit} */
+export function onUserSubmit({ input, player, params }, tools) {
+  const { level } = player;
+  // 写给提交的这个人：加多少、结不结算、回复什么
+  const me = (item) => ({ players: [{ id: player.id, ...item }] });
   const password = /** @type {string | null} */ (params.password);
   if (
     password &&
     tools.text.normalize(input) !== tools.text.normalize(password)
   )
-    return { message: "口令不对" };
-  if (user.level === null) return { message: "看不到你的信任等级，发不了" };
-  const amount = /** @type {number | null} */ (params[`lv${user.level}`]);
-  if (amount === null) return { message: `${user.level} 级没有这个红包` };
-  return {
+    return me({ message: "口令不对" });
+  if (level === null) return me({ message: "看不到你的信任等级，发不了" });
+  const amount = /** @type {number | null} */ (params[`lv${level}`]);
+  if (amount === null) return me({ message: `${level} 级没有这个红包` });
+  return me({
     add: amount,
     settle: true,
-    message: `${user.level} 级，发 ${tools.money.format(amount)}`,
-  };
+    message: `${level} 级，发 ${tools.money.format(amount)}`,
+  });
 }

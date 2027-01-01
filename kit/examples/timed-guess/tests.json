@@ -1,55 +1,33 @@
 {
-  "$schema": "../../tests.schema.json",
-  "params": {
-    "rounds": 2,
-    "minutes": 10
-  },
+  "$schema": "../../tests.hooks.schema.json",
+  "params": { "rounds": 2, "minutes": 10 },
   "tests": [
     {
       "name": "两轮：到时间揭晓，押中的加钱，最后一轮揭晓后一起结算",
-      "setup": true,
+      "open": true,
       "steps": [
         {
           "who": "小明",
           "input": "大",
           "expect": {
-            "message": "第 1 轮押了大，到时间揭晓",
             "player": {
-              "state": {
-                "round": 1,
-                "pick": "大"
-              }
+              "message": "第 1 轮押了大，到时间揭晓",
+              "state": { "round": 1, "pick": "大" }
             },
-            "viewIncludes": {
-              "data": {
-                "round": 1,
-                "picked": 1
-              }
-            }
+            "viewIncludes": { "data": { "round": 1, "picked": 1 } }
           }
         },
         {
           "who": "小红",
           "input": "小",
-          "expect": {
-            "settled": null
-          }
+          "expect": { "player": { "settled": null } }
         },
         {
-          "wake": true,
+          "hook": "onHongbaoTimer",
           "expect": {
-            "stateIncludes": {
-              "round": 2,
-              "joined": 2,
-              "picked": 0
-            },
-            "viewIncludes": {
-              "data": {
-                "round": 2,
-                "dice": [3]
-              }
-            },
-            "wakeAt": "2026-10-24T12:20:00+08:00",
+            "stateIncludes": { "round": 2, "joined": 2, "picked": 0 },
+            "viewIncludes": { "data": { "round": 2, "dice": [3] } },
+            "timer": "2026-10-24T12:20:00+08:00",
             "notices": 1,
             "end": false,
             "people": {
@@ -69,34 +47,26 @@
         {
           "who": "小明",
           "input": "小",
-          "expect": {
-            "message": "第 2 轮押了小，到时间揭晓"
-          }
+          "expect": { "player": { "message": "第 2 轮押了小，到时间揭晓" } }
         },
         {
           "who": "小明",
           "input": "大",
           "expect": {
-            "message": "第 2 轮改押大，到时间揭晓",
-            "viewIncludes": {
-              "data": {
-                "picked": 1
-              }
-            }
+            "player": { "message": "第 2 轮改押大，到时间揭晓" },
+            "viewIncludes": { "data": { "picked": 1 } }
           }
         },
         {
-          "wake": true,
+          "hook": "onHongbaoTimer",
           "expect": {
-            "wakeAt": null,
+            "timer": null,
             "end": true,
             "people": {
-              "小明": {
-                "settled": 5000
-              },
+              "小明": { "settled": 5000 },
               "小红": {
                 "settled": 5000,
-                "message": "你这轮没押。红包结束，待结算已经结算。第 2 轮开出 6 点，是大。"
+                "message": "你这轮没押。红包结束了，你的待结算这就发给你。第 2 轮开出 6 点，是大。"
               }
             }
           }
@@ -105,44 +75,32 @@
     },
     {
       "name": "晚了半小时才揭晓：下一轮从揭晓时算起，还是 10 分钟",
-      "setup": true,
+      "open": true,
       "steps": [
+        { "who": "小明", "input": "大", "expect": {} },
         {
-          "who": "小明",
-          "input": "大",
-          "expect": {}
-        },
-        {
-          "wake": true,
+          "hook": "onHongbaoTimer",
           "at": "2026-10-24T12:40:00+08:00",
-          "expect": {
-            "wakeAt": "2026-10-24T12:50:00+08:00"
-          }
+          "expect": { "timer": "2026-10-24T12:50:00+08:00" }
         }
       ]
     },
     {
       "name": "晚到排不下第 2 轮：这一轮就是最后一轮，奖金都在这一轮分",
-      "hongbao": {
-        "endsAt": "2026-10-24T12:22:00+08:00"
-      },
-      "setup": true,
+      "open": true,
+      "hongbao": { "endsAt": "2026-10-24T12:22:00+08:00" },
       "steps": [
+        { "who": "小明", "input": "小", "expect": {} },
         {
-          "who": "小明",
-          "input": "小",
-          "expect": {}
-        },
-        {
-          "wake": true,
-          "at": "2026-10-24T12:20:30+08:00",
+          "hook": "onHongbaoTimer",
+          "at": "2026-10-24T12:21:00+08:00",
           "expect": {
-            "wakeAt": null,
+            "timer": null,
             "end": true,
             "people": {
               "小明": {
                 "settled": 10000,
-                "message": "你押中了，加 100.00 LDC。红包结束，待结算已经结算。第 1 轮开出 3 点，是小。"
+                "message": "你押中了，加 100.00 LDC。红包结束了，你的待结算这就发给你。第 1 轮开出 3 点，是小。"
               }
             }
           }
@@ -150,52 +108,40 @@
       ]
     },
     {
+      "name": "晚到 30 秒、还排得下一分钟：第 2 轮照开，now 按整分钟算",
+      "open": true,
+      "hongbao": { "endsAt": "2026-10-24T12:22:00+08:00" },
+      "steps": [
+        { "who": "小明", "input": "小", "expect": {} },
+        {
+          "hook": "onHongbaoTimer",
+          "at": "2026-10-24T12:20:30+08:00",
+          "expect": {
+            "timer": "2026-10-24T12:21:00+08:00",
+            "end": false,
+            "people": { "小明": { "pending": 5000, "notify": true } }
+          }
+        }
+      ]
+    },
+    {
       "name": "押中的不止一个：平分，除不尽的留给后面",
-      "state": {
-        "round": 1,
-        "at": 0,
-        "joined": 3,
-        "picked": 3,
-        "dice": []
-      },
-      "wakeAt": "2026-10-24T12:10:00+08:00",
+      "state": { "round": 1, "at": 0, "joined": 3, "picked": 3, "dice": [] },
+      "timer": "2026-10-24T12:10:00+08:00",
       "players": {
-        "小明": {
-          "state": {
-            "round": 1,
-            "pick": "小"
-          }
-        },
-        "小红": {
-          "state": {
-            "round": 1,
-            "pick": "小"
-          }
-        },
-        "小刚": {
-          "state": {
-            "round": 1,
-            "pick": "小"
-          }
-        },
+        "小明": { "state": { "round": 1, "pick": "小" } },
+        "小红": { "state": { "round": 1, "pick": "小" } },
+        "小刚": { "state": { "round": 1, "pick": "小" } },
         "只输错过": {}
       },
       "steps": [
         {
-          "wake": true,
+          "hook": "onHongbaoTimer",
           "expect": {
             "people": {
-              "小明": {
-                "pending": 1666
-              },
-              "小刚": {
-                "pending": 1666
-              },
-              "只输错过": {
-                "pending": 0,
-                "message": "",
-                "notify": false
-              }
+              "小明": { "pending": 1666 },
+              "小刚": { "pending": 1666 },
+              "只输错过": { "pending": 0, "message": "", "notify": false }
             }
           }
         }
@@ -203,32 +149,13 @@
     },
     {
       "name": "三方积分红包：按最小单位算和显示",
-      "hongbao": {
-        "points": {
-          "name": "星星",
-          "unit": "星星",
-          "step": "1"
-        }
-      },
-      "state": {
-        "round": 1,
-        "at": 0,
-        "joined": 1,
-        "picked": 1,
-        "dice": []
-      },
-      "wakeAt": "2026-10-24T12:10:00+08:00",
-      "players": {
-        "小明": {
-          "state": {
-            "round": 1,
-            "pick": "小"
-          }
-        }
-      },
+      "hongbao": { "points": { "name": "星星", "unit": "星星", "step": "1" } },
+      "state": { "round": 1, "at": 0, "joined": 1, "picked": 1, "dice": [] },
+      "timer": "2026-10-24T12:10:00+08:00",
+      "players": { "小明": { "state": { "round": 1, "pick": "小" } } },
       "steps": [
         {
-          "wake": true,
+          "hook": "onHongbaoTimer",
           "expect": {
             "people": {
               "小明": {
@@ -242,53 +169,26 @@
     },
     {
       "name": "揭晓前有人加注：这一轮的奖金跟着变多",
-      "state": {
-        "round": 1,
-        "at": 0,
-        "joined": 1,
-        "picked": 1,
-        "dice": []
-      },
-      "wakeAt": "2026-10-24T12:10:00+08:00",
-      "players": {
-        "小明": {
-          "state": {
-            "round": 1,
-            "pick": "小"
-          }
-        }
-      },
+      "state": { "round": 1, "at": 0, "joined": 1, "picked": 1, "dice": [] },
+      "timer": "2026-10-24T12:10:00+08:00",
+      "players": { "小明": { "state": { "round": 1, "pick": "小" } } },
       "steps": [
         {
-          "wake": true,
+          "hook": "onHongbaoTimer",
           "raise": 1000,
-          "expect": {
-            "people": {
-              "小明": {
-                "pending": 5500
-              }
-            }
-          }
+          "expect": { "people": { "小明": { "pending": 5500 } } }
         }
       ]
     },
     {
       "name": "只能押大或小",
+      "state": { "round": 1, "at": 0, "joined": 0, "picked": 0, "dice": [] },
+      "who": "小明",
       "input": "中",
-      "state": {
-        "round": 1,
-        "at": 0,
-        "joined": 0,
-        "picked": 0,
-        "dice": []
-      },
-      "expect": {
-        "message": "请输入“大”或“小”"
-      }
+      "expect": { "player": { "message": "请输入“大”或“小”" } }
     },
     {
       "name": "满 500 个人以后不收新人",
-      "input": "大",
       "state": {
         "round": 1,
         "at": 0,
@@ -296,9 +196,32 @@
         "picked": 500,
         "dice": []
       },
-      "expect": {
-        "message": "已经有 500 个人在玩了"
-      }
+      "who": "小明",
+      "input": "大",
+      "expect": { "player": { "message": "已经有 500 个人在玩了" } }
+    },
+    {
+      "name": "不在整分钟开放：公布的揭晓时间也往后取到整分钟",
+      "now": "2026-10-24T12:00:20+08:00",
+      "open": true,
+      "expectOpen": {
+        "timer": "2026-10-24T12:11:00+08:00",
+        "viewIncludes": { "data": { "at": 1792815060000 } }
+      },
+      "steps": [
+        { "who": "小明", "input": "小", "expect": {} },
+        {
+          "hook": "onHongbaoTimer",
+          "expect": {
+            "timer": "2026-10-24T12:21:00+08:00",
+            "people": {
+              "小明": {
+                "message": "你押中了，加 50.00 LDC。第 2 轮 10月24日 12:21 前押：大还是小？第 1 轮开出 3 点，是小。"
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

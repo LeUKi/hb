@@ -2,7 +2,7 @@
 // - 答案结束后公开，比较前用 tools.text.normalize：不分大小写和全半角。
 // - 拼手气用 tools.money.lucky("double", n)（微信同款），n 是前几个加上拼手气的
 //   份数；结束后公开种子，谁都能重放。
-// - 答对就加钱并且马上结算；每人最多答几次是参数，答满了结算（没领到）。
+// - 答对就加钱并且马上结算；每人最多答几次是参数，答满了就结算，没领到。
 // 金额都是整数个最小单位（LDC 和🐟是分）；金额都从参数来，写了 meta.points，三方积分红包也能用。
 
 export const meta = {
@@ -61,7 +61,7 @@ export const hongbao = {
  * @typedef {{ answer: string, first: number, firstAmount: number, lucky: number, tries: number }} First
  */
 
-/** 500 → "5.00" */
+/** 500 写成 "5.00"：check 拿不到 tools。 */
 const yuan = (cents) => (cents / 100).toFixed(2);
 
 /**
@@ -82,32 +82,29 @@ export function check(params, hongbao) {
     : [];
 }
 
-/**
- * @param {import("../../judge").Submission} submission
- * @param {import("../../judge").Tools} tools
- * @returns {import("../../judge").Verdict}
- */
-export function judge(submission, tools) {
-  const { input, user, claims } = submission;
+/** @type {import("../../judge").OnUserSubmit} */
+export function onUserSubmit({ input, player, claims, params }, tools) {
   const { answer, first, firstAmount, lucky, tries } = /** @type {First} */ (
-    submission.params
+    params
   );
-  if (user.attempts >= tries)
-    return { message: `已经答了 ${tries} 次，不能再答了` };
+  // 写给提交的这个人：加多少、结不结算、回复什么
+  const me = (item) => ({ players: [{ id: player.id, ...item }] });
+  if (player.attempts >= tries)
+    return me({ message: `已经答了 ${tries} 次，不能再答了` });
   if (tools.text.normalize(input) !== tools.text.normalize(answer)) {
-    const left = tries - user.attempts - 1;
-    if (left > 0) return { message: `不对，还能答 ${left} 次` };
-    return { settle: true, message: "不对，次数用完了" };
+    const left = tries - player.attempts - 1;
+    if (left > 0) return me({ message: `不对，还能答 ${left} 次` });
+    return me({ settle: true, message: "不对，次数用完了" });
   }
   if (claims.length < first)
-    return {
+    return me({
       add: firstAmount,
       settle: true,
       message: `第 ${claims.length + 1} 个答对！`,
-    };
-  return {
+    });
+  return me({
     add: tools.money.lucky("double", first + lucky),
     settle: true,
     message: "答对了，拼手气",
-  };
+  });
 }

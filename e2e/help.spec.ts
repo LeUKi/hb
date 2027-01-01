@@ -14,9 +14,11 @@ const entries = [
 ] as const;
 
 test.describe("帮助中心", () => {
-  test("首页：先选要做的事；大家常问的八条都落在一个真有的问题上", async ({
+  test("首页：先选要做的事；常问的十四条都落在一个真有的问题上", async ({
     page,
   }) => {
+    // Fourteen pages, there and back.
+    test.slow();
     await mockSession(page, viewer);
     await openApp(page, "/help");
     for (const [name, href] of entries)
@@ -26,10 +28,10 @@ test.describe("帮助中心", () => {
       ).toHaveAttribute("href", href);
     const asked = page
       .locator("section", {
-        has: page.getByRole("heading", { name: "大家常问" }),
+        has: page.getByRole("heading", { name: /常问$/ }),
       })
       .getByRole("link");
-    await expect(asked).toHaveCount(8);
+    await expect(asked).toHaveCount(14);
     const targets = await asked.evaluateAll((links) =>
       links.map((link) => link.getAttribute("href") ?? ""),
     );
@@ -39,7 +41,7 @@ test.describe("帮助中心", () => {
       await expect(page).toHaveURL(new RegExp(`${path}#${id}$`));
       await expect(page.locator(`#${id}`)).toBeInViewport();
       await page.goBack();
-      await expect(asked).toHaveCount(8);
+      await expect(asked).toHaveCount(14);
     }
   });
 

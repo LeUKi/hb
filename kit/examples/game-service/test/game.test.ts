@@ -4,6 +4,7 @@ import { openDb } from "../service/db";
 import { type Deal, deal, flip, LEVELS } from "../service/game";
 import type { HongbaoInfo, HongbaoInfos } from "../service/hongbao";
 import { type Conn, Hub } from "../service/hub";
+import { CLAIM_WAIT, type Deliver, Payouts } from "../service/payout";
 import { parseVoucher, Signer } from "../service/voucher";
 
 /** 第 i 张的另一张 */
@@ -67,6 +68,21 @@ function setup(o: { pool?: number; deadlineAt?: string | null } = {}) {
   const infos = { get: async () => info } as unknown as HongbaoInfos;
   const db = openDb(":memory:");
   const now = { at: Date.parse("2026-12-09T03:00:00Z") };
+  /** 推送给红包站的，和它的回答（默认都到账） */
+  const pushed: Parameters<Deliver>[1][] = [];
+  const site: { answer: Deliver } = {
+    answer: async (_, { users }) => ({
+      results: users.map(({ id }) => ({ id, result: "done", settled: 60 })),
+    }),
+  };
+  const payouts = new Payouts({
+    db,
+    deliver: (hongbao, push) => {
+      pushed.push(push);
+      return site.answer(hongbao, push);
+    },
+    now: () => now.at,
+  });
   const pair = crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
     true,
@@ -76,6 +92,9 @@ function setup(o: { pool?: number; deadlineAt?: string | null } = {}) {
     info,
     db,
     now,
+    pushed,
+    site,
+    payouts,
     hub: pair.then(
       async (keys) =>
         new Hub({
@@ -85,6 +104,7 @@ function setup(o: { pool?: number; deadlineAt?: string | null } = {}) {
             await crypto.subtle.exportKey("jwk", keys.privateKey),
           ),
           judge: "j1",
+          payouts,
           now: () => now.at,
         }),
     ),
@@ -213,6 +233,153 @@ describe("红包里", () => {
     expect(b.last("closed")).toMatchObject({ why: "closing" });
     await hub.sweep();
     expect(a.last("over")).toMatchObject({ reason: "closing", voucher: null });
+    hub.stop();
+  });
+
+  it("没参加的人不让进", async () => {
+    const { hub: making } = setup();
+    const hub = await making;
+    const a = page("1");
+    await hub.hello(a.conn, { ...a.claims, joined: false });
+    expect(a.last("deny")).toMatchObject({ why: "要先参加这个红包才能玩。" });
+    await hub.hello(a.conn, { ...a.claims, joined: true });
+    expect(a.last("hello")).toBeTruthy();
+    hub.stop();
+  });
+});
+
+describe("到账", () => {
+  /** 玩完两局就关了网页的人：得了 60，凭证没交 */
+  async function gone(hub: Hub, db: ReturnType<typeof openDb>, sub: string) {
+    const p = page(sub);
+    await hub.hello(p.conn, p.claims);
+    await hub.play(p.conn);
+    await winRound(hub, db, p);
+    await hub.next(p.conn);
+    await winRound(hub, db, p);
+    hub.gone(p.conn);
+  }
+  /** 推送是另外跑的：等它问到结果 */
+  const settled = () => new Promise((done) => setTimeout(done, 5));
+
+  it("关了网页没领的：过半分钟服务推送凭证，到账了就不再推送", async () => {
+    const { hub: making, db, now, pushed } = setup();
+    const hub = await making;
+    await gone(hub, db, "10001");
+    await hub.sweep();
+    expect(pushed).toEqual([]); // 网页可能正在自己交
+    now.at += CLAIM_WAIT;
+    await hub.sweep();
+    await settled();
+    expect(pushed).toHaveLength(1);
+    const [user] = pushed[0].users;
+    expect(user.id).toBe(10001);
+    expect(parseVoucher(user.input)).toMatchObject({ id: "10001", amount: 60 });
+    expect(hub.board("hb1")[0].state).toBe("claimed");
+    expect(db.pushes()).toEqual([]);
+    now.at += CLAIM_WAIT;
+    await hub.sweep();
+    expect(pushed).toHaveLength(1);
+    hub.stop();
+  });
+
+  it("玩到一半就走的：截止前 2 分钟收尾签好凭证，再过半分钟推送", async () => {
+    const {
+      hub: making,
+      db,
+      now,
+      pushed,
+    } = setup({ deadlineAt: "2026-12-09T03:10:00.000Z" });
+    const hub = await making;
+    const p = page("10001");
+    await hub.hello(p.conn, p.claims);
+    await hub.play(p.conn);
+    await winRound(hub, db, p);
+    hub.gone(p.conn);
+    now.at = Date.parse("2026-12-09T03:07:00Z");
+    await hub.sweep();
+    expect(db.run("hb1", "10001")?.voucher).toBeNull();
+    now.at = Date.parse("2026-12-09T03:08:00Z");
+    await hub.sweep();
+    now.at += CLAIM_WAIT;
+    await hub.sweep();
+    await settled();
+    expect(pushed).toHaveLength(1);
+    expect(parseVoucher(pushed[0].users[0].input)).toMatchObject({
+      id: "10001",
+      amount: 30,
+    });
+    hub.stop();
+  });
+
+  it("没成的过半分钟再试，3 次都不行就等红包结束", async () => {
+    const { hub: making, db, now, pushed, site } = setup();
+    const hub = await making;
+    site.answer = async () => {
+      throw new Error("红包暂停了");
+    };
+    await gone(hub, db, "10001");
+    for (let n = 0; n < 5; n++) {
+      now.at += CLAIM_WAIT;
+      await hub.sweep();
+      await settled();
+    }
+    expect(pushed).toHaveLength(3);
+    expect(hub.board("hb1")[0].state).toBe("unclaimed");
+    expect(await hub.result("hb1")).toEqual({ "10001": 60 });
+    expect(hub.board("hb1")[0].state).toBe("claimed");
+    hub.stop();
+  });
+
+  it("推送到一半重启：用同一个编号、同样的内容接着发", async () => {
+    const { hub: making, db, now, pushed, site, payouts } = setup();
+    const hub = await making;
+    const answer = site.answer;
+    site.answer = () => new Promise(() => {}); // 发出去了，没等到结果就停了
+    await gone(hub, db, "10001");
+    now.at += CLAIM_WAIT;
+    void payouts.run("hb1");
+    expect(db.pushes()).toHaveLength(1);
+    const again = new Payouts({
+      db,
+      deliver: (hongbao, push) => {
+        pushed.push(push);
+        return answer(hongbao, push);
+      },
+      now: () => now.at,
+    });
+    await again.resume();
+    expect(pushed[1]).toEqual(pushed[0]);
+    expect(db.pushes()).toEqual([]);
+    expect(hub.board("hb1")[0].state).toBe("claimed");
+    hub.stop();
+  });
+
+  it("红包结束时判定器来问：停下还在玩的，再问还是同一份，不再推送", async () => {
+    const { hub: making, db, now, pushed } = setup();
+    const hub = await making;
+    await gone(hub, db, "10001");
+    const b = page("2");
+    await hub.hello(b.conn, b.claims);
+    await hub.play(b.conn);
+    await winRound(hub, db, b);
+    const totals = { "10001": 60, "2": 30 };
+    expect(await hub.result("hb1")).toEqual(totals);
+    expect(b.last("over")).toMatchObject({
+      reason: "ended",
+      total: 30,
+      voucher: null,
+    });
+    await hub.next(b.conn);
+    const c = page("3");
+    await hub.hello(c.conn, c.claims);
+    await hub.play(c.conn);
+    expect(c.last("closed")).toMatchObject({ why: "ended" });
+    now.at += CLAIM_WAIT;
+    await hub.sweep();
+    expect(pushed).toEqual([]);
+    expect(await hub.result("hb1")).toEqual(totals);
+    expect(await hub.result("没见过的红包")).toEqual({});
     hub.stop();
   });
 });

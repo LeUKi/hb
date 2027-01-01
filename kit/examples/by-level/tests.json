@@ -1,5 +1,5 @@
 {
-  "$schema": "../../tests.schema.json",
+  "$schema": "../../tests.hooks.schema.json",
   "params": {
     "password": "佬友好",
     "lv0": null,
@@ -11,55 +11,41 @@
   "tests": [
     {
       "name": "2 级发 2.00",
+      "who": "小明",
       "input": "佬友好",
-      "expect": {
-        "message": "2 级，发 2.00",
-        "settled": 200
-      }
+      "expect": { "player": { "message": "2 级，发 2.00", "settled": 200 } }
     },
     {
       "name": "3 级发 5.00",
+      "who": "小明",
+      "level": 3,
       "input": "佬友好",
-      "user": {
-        "level": 3
-      },
-      "expect": {
-        "settled": 500
-      }
+      "expect": { "player": { "settled": 500 } }
     },
     {
       "name": "0 级不发",
+      "who": "小明",
+      "level": 0,
       "input": "佬友好",
-      "user": {
-        "level": 0
-      },
-      "expect": {
-        "message": "0 级没有这个红包",
-        "settled": null
-      }
+      "expect": { "player": { "message": "0 级没有这个红包", "settled": null } }
     },
     {
       "name": "口令不对",
+      "who": "小明",
       "input": "你好",
-      "expect": {
-        "message": "口令不对",
-        "settled": null
-      }
+      "expect": { "player": { "message": "口令不对", "settled": null } }
     },
     {
       "name": "看不到等级",
+      "who": "小明",
+      "level": null,
       "input": "佬友好",
-      "user": {
-        "level": null
-      },
       "expect": {
-        "message": "看不到你的信任等级，发不了",
-        "settled": null
+        "player": { "message": "看不到你的信任等级，发不了", "settled": null }
       }
     },
     {
       "name": "没有口令，输入什么都行",
-      "input": "领",
       "params": {
         "password": null,
         "lv0": null,
@@ -68,24 +54,16 @@
         "lv3": null,
         "lv4": null
       },
-      "expect": {
-        "settled": 300
-      }
+      "who": "小明",
+      "input": "领",
+      "expect": { "player": { "settled": 300 } }
     },
     {
       "name": "三方积分红包：2 级发 200 星星",
+      "hongbao": { "points": { "name": "星星", "unit": "星星", "step": "1" } },
+      "who": "小明",
       "input": "佬友好",
-      "hongbao": {
-        "points": {
-          "name": "星星",
-          "unit": "星星",
-          "step": "1"
-        }
-      },
-      "expect": {
-        "message": "2 级，发 200",
-        "settled": 200
-      }
+      "expect": { "player": { "message": "2 级，发 200", "settled": 200 } }
     }
   ]
 }

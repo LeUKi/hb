@@ -1,5 +1,6 @@
 import { JUDGE_LIMITS } from "@hb/contracts";
 import type { ReactNode } from "react";
+import { HOOK_LIMITS } from "../../../../../kit/runtime/hooks.mjs";
 import { NETWORK_LIMITS } from "../../../../../kit/runtime/network.mjs";
 import { PARAM_LIMITS } from "../../../../../kit/runtime/params.mjs";
 import { KIT_AGENTS_PAGE_URL, KIT_URL } from "../../lib/judge";
@@ -31,31 +32,34 @@ export const startFaq: HelpChapter[] = [
     id: "faq",
     title: "常见问题",
     questions: [
-      // source: help-start-view.tsx (选一种做法, 给 AI 的说明); kit/README.md 写完以后; help-code-view.tsx 怎么开始
+      // source: help-start-view.tsx (先想玩法 … 写、测、开一个小红包试); kit/README.md 写完以后
       {
         id: "q-first-game",
-        q: "怎么做一个小游戏红包？",
+        q: "想做一个新玩法，从哪里开始？",
         a: (
           <>
             <p>
-              分三步。先在本页最前面的
-              <HelpLink to="/help/start#ways">“选一种做法”</HelpLink>
-              里按需求挑一种：规则写得成代码的，只要一个判定器；要格子、卡牌、动画的，再加一个附带网页。
+              从玩法开始，先别写代码。照
+              <HelpLink to="/help/start#game">“先想玩法”</HelpLink>
+              把几件事想清楚：人来了先做什么、多久动一次、怎么算赢、钱什么时候给、结束时剩下的给谁。
             </p>
             <p>
-              然后把<HelpLink to="/help/start#ai">给 AI 的说明</HelpLink>
-              整段复制给 AI，最后一行换成你的玩法，让它写代码和测试。
+              再照<HelpLink to="/help/start#life">“红包的一生”</HelpLink>
+              想一遍，从开放到发钱的每一步做什么；要到时间揭晓、叫人回来、接自己的服务的，在
+              <HelpLink to="/help/start#abilities">“按需要挑能力”</HelpLink>
+              里挑。
             </p>
             <p>
-              最后在<OutLink href={KIT_URL}>开发包</OutLink>
-              里跑通测试，到判定器广场的
-              <HelpLink to="/judges/new">“自己写一个”</HelpLink>
-              部署；测试全过，就能用它发红包。
+              想好以后，把
+              <HelpLink to="/help/start#ai">给 AI 的说明</HelpLink>
+              整段复制给 AI，最后一行换成你的玩法，让它写代码和测试；自己写的看
+              <HelpLink to="/help/code">开发文档</HelpLink>
+              。测试全过就能部署，先开一个小红包走完一遍，再发大的。
             </p>
           </>
         ),
       },
-      // source: help-start-view.tsx parts (三样东西各做什么); kit/.claude/skills/hongbao-judge/SKILL.md 选做法
+      // source: help-start-view.tsx ways; kit/AGENTS.md 选做法, 后端的结果怎么交给判定器
       {
         id: "q-three-parts",
         q: "判定器、附带网页、自己的服务各是什么，都要做吗？",
@@ -64,41 +68,111 @@ export const startFaq: HelpChapter[] = [
             <ul className="grid gap-1.5">
               <li>
                 <b className={label}>判定器</b>
-                ：一段代码（judge.js），在红包站的沙箱里运行，谁领多少只由它决定。每个代码判定红包都要有一个判定器。
+                ：一份代码（judge.js），在红包站上运行，谁领多少只由它决定。每个代码判定红包都要有一个判定器，只用它就能做的玩法很多：口令、猜数、答题、分回合的竞猜。
               </li>
               <li>
                 <b className={label}>附带网页</b>
-                ：你自己的网页，显示在红包页旁边，手机上在底部抽屉里。可选，普通红包也能带一个。
+                ：你自己的网页，显示在红包页旁边，手机上在底部抽屉里。要格子、卡牌、动画这样的画面时才要。普通红包也能带一个。
               </li>
               <li>
                 <b className={label}>自己的服务</b>
-                ：存档、调
-                AI、跑整个游戏时才要。要实时操作的游戏首选它：这类放进判定器做不出来。它算出的结果要经判定器核对才发放。每回合交一次、到时间一起揭晓的玩法不用它。
+                ：要存档、调
+                AI，或者一个人几秒就要动一次的游戏才要。它算出的结果要经判定器核对才发钱。
               </li>
             </ul>
             <p>
-              不是游戏的，能简单就简单：越往后，要部署、要维护、会出错的东西越多。
+              能简单就简单：越往后，要部署、要维护、会出错的东西越多。选哪种见
+              <HelpLink to="/help/start#ways">“选一种做法”</HelpLink>。
             </p>
           </>
         ),
       },
-      // source: kit/AGENTS.md 回合制、能跨天的玩法; docs/judge-wake-design.md §2, §4, §5
+      // source: kit/AGENTS.md 回合制、能跨天的玩法, 微通知, 先公开前几行, 结束前保密
       {
         id: "q-rounds",
         q: "能做分几回合、玩好几天的吗？",
         a: (
           <>
             <p>
-              能，投票、竞猜、淘汰赛都行。判定器能定时更新：到了定好的时间，网站自动跑一次判定器，揭晓这一回合，再用微通知把结果私信给大家，叫大家回来玩下一回合。不用自己的服务器。
+              能，投票、竞猜、淘汰赛都行，不用自己的服务器。判定器定一个时间，到了红包站自己执行它：揭晓这一回合，给赢的人加钱，再用微通知把结果私信给大家，叫大家回来玩下一回合。
             </p>
             <p>
               每回合的题目和揭晓时间由红包作者填，到那回合才公开。还能让大家的提交在结束前保密：红包站不给红包作者看大家选了什么，所以红包作者自己也能参加。
             </p>
             <p>
-              写法和要注意的见
+              怎么安排见
               <HelpLink to="/help/code#rounds">回合制、能跨天的玩法</HelpLink>
               ，能照着改的例子是开发包里的
-              <OutLink href={`${KIT_URL}/examples/minority`}>少数决</OutLink>。
+              <OutLink href={`${KIT_URL}/examples/timed-guess`}>
+                限时竞猜
+              </OutLink>
+              。
+            </p>
+          </>
+        ),
+      },
+      // source: kit/AGENTS.md 定时, 提醒; kit/examples/hot-potato; kit/runtime/hooks.mjs HOOK_LIMITS
+      {
+        id: "q-own-timer",
+        q: "能给每个人单独倒数吗？",
+        a: (
+          <>
+            <p>
+              能。每个人最多有 {HOOK_LIMITS.timers} 个自己的倒数在等：小明 10
+              分钟后、小红 7
+              分钟后，各走各的，到了时间判定器就处理这个人。网页上能画出每个人还剩多久。
+            </p>
+            <p>
+              时间都取整到分钟，最快 1
+              分钟以后，不能按秒算。要按秒算的，由自己的服务计时。写法见
+              <HelpLink to="/help/code#wake">定时</HelpLink>，例子是
+              <OutLink href={`${KIT_URL}/examples/hot-potato`}>
+                烫手山芋
+              </OutLink>
+              。
+            </p>
+          </>
+        ),
+      },
+      // source: kit/AGENTS.md 红包结束时：onHongbaoEnd; apps/api/src/judge/hook-end.ts
+      {
+        id: "q-leftover",
+        q: "结束时没发完的钱，能分给大家吗？",
+        a: (
+          <>
+            <p>
+              能。红包到了截止时间，或者红包作者提前结束，发钱以前会再执行一次判定器，可以把剩下的分掉，没回来的人也有份。不写这一步，没发完的就退给发红包的人。
+            </p>
+            <p>
+              代码自己结束红包、奖池正好分完的，不会再执行这一次。写法见
+              <HelpLink to="/help/code#end">红包结束时</HelpLink>。
+            </p>
+          </>
+        ),
+      },
+      // source: kit/AGENTS.md 微通知, 提醒; kit/runtime/hooks.mjs HOOK_LIMITS.reminders
+      {
+        id: "q-call-back",
+        q: "怎么叫玩家回来？",
+        a: (
+          <>
+            <p>有两种，都是社区私信，每条用掉玩家自己的 1 条微通知：</p>
+            <ul className="grid gap-1.5">
+              <li>
+                <b className={label}>微通知</b>
+                ：判定器算出结果时发给这个人，比如“你选对了，下一回合 21:00
+                前选”。要发几条，玩家参加时就要先预留几条，所以越少越好。
+              </li>
+              <li>
+                <b className={label}>提醒</b>
+                ：到时间发一句写好的话，比如“开打前 10
+                分钟”。玩家在你的网页上自己挑要哪几条，每人最多{" "}
+                {HOOK_LIMITS.reminders} 条。
+              </li>
+            </ul>
+            <p>
+              写法见<HelpLink to="/help/code#wake">定时、微通知和提醒</HelpLink>
+              。
             </p>
           </>
         ),
@@ -136,12 +210,13 @@ export const startFaq: HelpChapter[] = [
             <p>
               <Code>npm test</Code> 跑测试，<Code>npm run check</Code>{" "}
               照网站的规则查一遍，<Code>npm run simulate</Code>{" "}
-              让几个人依次来领。有附带网页的运行 <Code>npm run page</Code>
+              让几个人依次来玩，几天的局几秒就走完，看每个人的钱怎么变。有附带网页的运行{" "}
+              <Code>npm run page</Code>
               ，在本地的模拟器里看宽屏、手机和多人三种布局。
             </p>
             <p>
-              本地不限 CPU，一次判定超过 50
-              毫秒会标“慢”，线上可能超时。测试从不真的联网。
+              本地不限 CPU，超过 50
+              毫秒会标“慢”，线上可能超时。测试从不真的联网。微通知和提醒在这里不会真的发，只写出来给你看。
             </p>
           </>
         ),
@@ -242,27 +317,48 @@ export const startFaq: HelpChapter[] = [
           </>
         ),
       },
-      // source: help-page-view.tsx #identity (player.state、player.view 不用后端); kit/AGENTS.md 选做法、自有后端; SKILL.md 要点 4、7
+      // source: kit/AGENTS.md 选做法, 后端的结果怎么交给判定器, 自有后端; SKILL.md 要点 6、9
       {
         id: "q-backend",
-        q: "要不要自己的后端？",
+        q: "要不要自己的后端，它怎么发钱？",
         a: (
           <>
             <p>
-              多数玩法不用。每个人的进度、手牌、剩几次放在判定器给
-              <HelpLink to="/help/code#player">每个人自己的</HelpLink>
-              状态里，大家都看的放在
-              <HelpLink to="/help/code#public-view">公开数据</HelpLink>
-              里，红包站替你存，按人分开。
+              多数玩法不用。每个人的进度、手牌、剩几次，红包站都替你存着，按人分开，见
+              <HelpLink to="/help/code#player">每个人自己的数据</HelpLink>
+              ；大家都看的放在
+              <HelpLink to="/help/code#public-view">公开数据</HelpLink>里。
             </p>
             <p>
               要调
-              AI、题库、存档、排行榜，或者做要动画、实时操作、一局好几步的游戏，就要自己的服务：这类放进判定器做不出来。它算出的结果要经判定器核对才发放：判定器联网问它，或者验它签的凭证。做法见开发包
-              AGENTS.md 的
+              AI、题库、存档，或者做要动画、实时操作、一局好几步的游戏，才要自己的服务。钱只由判定器发，服务算出的结果有三种办法交给它：
+            </p>
+            <ul className="grid gap-1.5">
+              <li>
+                <b className={label}>判定器去问</b>
+                ：有人提交、到了时间或者红包结束时，判定器联网问你的服务。见
+                <HelpLink to="/help/code#network">联网</HelpLink>。
+              </li>
+              <li>
+                <b className={label}>网页交凭证</b>
+                ：服务签一张“这个人得了多少”，网页替玩家交上去，判定器核对签名。人多的游戏用这种。
+              </li>
+              <li>
+                <b className={label}>服务推送</b>
+                ：比赛有了结果、玩家关了网页，服务直接告诉红包站，判定器核对后发钱。见
+                <HelpLink to="/help/code#push">后端推送</HelpLink>。
+              </li>
+            </ul>
+            <p>
+              三种能一起用，例子是
+              <OutLink href={`${KIT_URL}/examples/game-service`}>
+                翻牌配对
+              </OutLink>
+              。更多做法见开发包 AGENTS.md 的
               <OutLink href={`${KIT_AGENTS_PAGE_URL}#自有后端`}>
                 “自有后端”
               </OutLink>
-              ，做游戏看
+              和
               <OutLink href={`${KIT_AGENTS_PAGE_URL}#做游戏的经验`}>
                 “做游戏的经验”
               </OutLink>
@@ -278,7 +374,8 @@ export const startFaq: HelpChapter[] = [
         a: (
           <ul className="grid gap-1.5">
             <li>
-              <b className={label}>计算</b>：每次判定 CPU 最多 50
+              <b className={label}>计算</b>：每次参加、提交 CPU 最多 50
+              毫秒，到时间执行的、结束时执行的最多 200
               毫秒，等联网的时间不算在内。
             </li>
             <li>
@@ -288,8 +385,8 @@ export const startFaq: HelpChapter[] = [
             </li>
             <li>
               <b className={label}>联网</b>：要在代码里先列出能请求的地址，最多{" "}
-              {NETWORK_LIMITS.entries} 个；每次判定最多{" "}
-              {NETWORK_LIMITS.requests} 个请求，整次判定最多{" "}
+              {NETWORK_LIMITS.entries} 个；每次执行最多{" "}
+              {NETWORK_LIMITS.requests} 个请求，一共最多等{" "}
               {NETWORK_LIMITS.judgmentMs / 1000} 秒。见
               <HelpLink to="/help/code#network">联网</HelpLink>。
             </li>
@@ -299,9 +396,18 @@ export const startFaq: HelpChapter[] = [
               <HelpLink to="/help/code#params">参数</HelpLink>。
             </li>
             <li>
+              <b className={label}>时间</b>：定时都取整到分钟，最快 1
+              分钟以后，到截止时间或更晚的不执行。
+            </li>
+            <li>
+              <b className={label}>人数</b>：到时间执行一次最多改{" "}
+              {HOOK_LIMITS.people} 人，红包结束时最多改 {HOOK_LIMITS.endPeople}{" "}
+              人。
+            </li>
+            <li>
               <b className={label}>出错</b>
-              ：抛错、超时、返回不对都算出错，这次没有判定，领取者可以再提交；连续出错
-              5 次，或者更新红包时出错，红包暂停领取。见
+              ：抛错、超时、返回不对都算出错，这一次什么都不改。提交连续出错 5
+              次，或者到时间执行时出错，红包暂停领取，不会自己恢复。见
               <HelpLink to="/help/code#errors">出错和限制</HelpLink>。
             </li>
           </ul>

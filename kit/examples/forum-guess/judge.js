@@ -1,9 +1,9 @@
 // 帖子里猜数字：开放时抽一个数。玩家先在红包页参加，之后在红包页猜，或者在论坛的
 // 帖子里回复“猜 50”都行：机器人后端读到回复，推送给红包站，和自己提交一样判定。
 //
-// 用事件处理函数写的（见 AGENTS.md 的“事件处理函数”），带一个后端：
+// 用事件处理函数写的（见 AGENTS.md 的“写判定器”），带一个后端：
 // - 规则只写一份（check），onUserSubmit、onBackendUserEvent、onHongbaoEnd 都用它。
-// - onBackendUserEvent = onUserSubmit：帖子里的回复和红包页上的提交走同一段代码。
+// - onBackendUserEvent = onUserSubmit：帖子里的回复和红包页上的提交用同一份代码。
 // - onBackendEvent 收帖子关掉了的消息，结束红包。
 // - onHongbaoEnd 到截止时间再问一次后端，有没有赶在截止以前、还没推送过来的回复。
 // 后端在 service/，怎么在本机跑见 README.md。
@@ -162,8 +162,23 @@ export async function onHongbaoEnd(given) {
     if (mine.settle) waiting.delete(id);
     else waiting.set(id, { ...player, state: mine.state ?? player.state });
   }
+  // 问了 3 分钟都没问到：说清楚，免得在帖子里回复过的人不知道为什么没算。
+  const unheard = late?.done !== true;
+  if (unheard)
+    for (const { id } of waiting.values()) {
+      const mine = writes.get(id);
+      const why = "红包结束时连不上帖子的机器人，最后几条回复可能没算上";
+      writes.set(id, {
+        ...(mine ?? { id }),
+        message: mine?.message ? `${mine.message}。${why}` : why,
+      });
+    }
   return {
-    view: { summary: `答案是 ${state.answer}` },
+    view: {
+      summary: unheard
+        ? `答案是 ${state.answer}。最后几条帖子回复可能没算上`
+        : `答案是 ${state.answer}`,
+    },
     players: [...writes.values()],
   };
 }

@@ -1,5 +1,5 @@
 // 刮刮乐：一张 5×5 的卡，几个格子有奖（参数），其余是“谢谢参与”。每人刮一格。
-// - 哪格有奖、各是多少，开放时由 setup() 随机分好（加起来正好是总奖池），放在
+// - 哪格有奖、各是多少，开放时由 onHongbaoOpen 随机分好（加起来正好是总奖池），放在
 //   state 里只有代码知道；Math.random() 来自封存的种子，结束后谁都能核对。
 // - 刮开了哪些格子、刮出了什么公开（view），每一格写一条动态（announce）。
 // - 刮一格就结算：刮到奖的领那一格的钱，谢谢参与的结算 0；每人只结算一次，
@@ -59,11 +59,11 @@ function viewOf(/** @type {Card} */ card) {
   };
 }
 
-/** 开放时：把奖池分成几个奖（每个至少 0.01），放进随机的格子。 */
-export function setup(
-  /** @type {import("../../judge").Params} */ params,
-  /** @type {{ total: number }} */ hongbao,
-) {
+/**
+ * 开放时：把奖池分成几个奖（每个至少 0.01），放进随机的格子。
+ * @type {import("../../judge").OnHongbaoOpen}
+ */
+export function onHongbaoOpen({ params, hongbao }) {
   const count = Number(params.prizes);
   const spare = hongbao.total - count;
   const cuts = Array.from({ length: count - 1 }, () =>
@@ -95,19 +95,16 @@ export function check(
     : [];
 }
 
-/**
- * @param {import("../../judge").Submission} submission
- * @param {import("../../judge").Tools} tools
- * @returns {import("../../judge").Verdict}
- */
-export function judge(submission, tools) {
-  const { input } = submission;
-  const card = /** @type {Card} */ (submission.state);
+/** @type {import("../../judge").OnUserSubmit} */
+export function onUserSubmit({ input, player, state: kept }, tools) {
+  const card = /** @type {Card} */ (kept);
+  // 写给提交的这个人：加多少、结不结算、回复什么
+  const me = (item) => ({ players: [{ id: player.id, ...item }] });
   const cell = /^\d+$/.test(input) ? Number(input) : 0;
   if (cell < 1 || cell > CELLS)
-    return { message: `请选 1 到 ${CELLS} 中的一格` };
+    return me({ message: `请选 1 到 ${CELLS} 中的一格` });
   if (card.open[cell - 1] !== null)
-    return { message: `第 ${cell} 格已经刮开了` };
+    return me({ message: `第 ${cell} 格已经刮开了` });
   const prize = card.prizes[cell - 1];
   /** @type {Card} */
   const state = {
@@ -115,11 +112,13 @@ export function judge(submission, tools) {
     open: card.open.map((open, index) => (index === cell - 1 ? prize : open)),
   };
   return {
-    add: prize,
-    settle: true,
-    message: prize > 0 ? `刮中了 ${tools.money.format(prize)}！` : "谢谢参与",
+    ...me({
+      add: prize,
+      settle: true,
+      message: prize > 0 ? `刮中了 ${tools.money.format(prize)}！` : "谢谢参与",
+      announce: `刮开第 ${cell} 格：${prize > 0 ? tools.money.format(prize) : "谢谢参与"}`,
+    }),
     state,
     view: viewOf(state),
-    announce: `刮开第 ${cell} 格：${prize > 0 ? tools.money.format(prize) : "谢谢参与"}`,
   };
 }

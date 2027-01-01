@@ -1,12 +1,10 @@
 {
-  "$schema": "../../tests.schema.json",
+  "$schema": "../../tests.hooks.schema.json",
+  "params": { "prizes": 3 },
   "tests": [
     {
       "name": "刮到奖：领那一格的钱，写一条动态",
-      "input": "1",
-      "hongbao": {
-        "total": 1000
-      },
+      "hongbao": { "total": 1000 },
       "state": {
         "prizes": [
           200, 0, 0, 0, 0, 0, 300, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -40,22 +38,21 @@
           null
         ]
       },
+      "who": "小明",
+      "input": "1",
       "expect": {
-        "message": "刮中了 2.00！",
-        "announce": "刮开第 1 格：2.00",
-        "viewIncludes": {
-          "summary": "刮开了 1 格，还剩 2 个奖"
+        "player": {
+          "message": "刮中了 2.00！",
+          "announce": "刮开第 1 格：2.00",
+          "settled": 200
         },
-        "end": false,
-        "settled": 200
+        "viewIncludes": { "summary": "刮开了 1 格，还剩 2 个奖" },
+        "end": false
       }
     },
     {
       "name": "谢谢参与：结算 0，不能再刮",
-      "input": "2",
-      "hongbao": {
-        "total": 1000
-      },
+      "hongbao": { "total": 1000 },
       "state": {
         "prizes": [
           200, 0, 0, 0, 0, 0, 300, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -89,18 +86,19 @@
           null
         ]
       },
+      "who": "小明",
+      "input": "2",
       "expect": {
-        "message": "谢谢参与",
-        "announce": "刮开第 2 格：谢谢参与",
-        "settled": 0
+        "player": {
+          "message": "谢谢参与",
+          "announce": "刮开第 2 格：谢谢参与",
+          "settled": 0
+        }
       }
     },
     {
       "name": "这格已经刮开了",
-      "input": "2",
-      "hongbao": {
-        "total": 1000
-      },
+      "hongbao": { "total": 1000 },
       "state": {
         "prizes": [
           200, 0, 0, 0, 0, 0, 300, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -134,18 +132,19 @@
           null
         ]
       },
+      "who": "小明",
+      "input": "2",
       "expect": {
-        "message": "第 2 格已经刮开了",
-        "announce": "",
-        "settled": null
+        "player": {
+          "message": "第 2 格已经刮开了",
+          "announce": "",
+          "settled": null
+        }
       }
     },
     {
       "name": "没有这一格",
-      "input": "26",
-      "hongbao": {
-        "total": 1000
-      },
+      "hongbao": { "total": 1000 },
       "state": {
         "prizes": [
           200, 0, 0, 0, 0, 0, 300, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -179,16 +178,15 @@
           null
         ]
       },
+      "who": "小明",
+      "input": "26",
       "expect": {
-        "message": "请选 1 到 25 中的一格",
-        "settled": null
+        "player": { "message": "请选 1 到 25 中的一格", "settled": null }
       }
     },
     {
       "name": "奖都刮完了：结束红包，整张卡公开",
-      "hongbao": {
-        "total": 1000
-      },
+      "hongbao": { "total": 1000 },
       "state": {
         "prizes": [
           200, 0, 0, 0, 0, 0, 300, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -226,24 +224,17 @@
         {
           "who": "小明",
           "input": "1",
-          "expect": {
-            "settled": 200
-          }
+          "expect": { "player": { "settled": 200 } }
         },
         {
           "who": "小红",
           "input": "7",
-          "expect": {
-            "settled": 300
-          }
+          "expect": { "player": { "settled": 300 } }
         },
         {
           "who": "小刚",
           "input": "2",
-          "expect": {
-            "message": "谢谢参与",
-            "settled": 0
-          }
+          "expect": { "player": { "message": "谢谢参与", "settled": 0 } }
         },
         {
           "who": "小李",
@@ -290,9 +281,22 @@
           }
         }
       ]
+    },
+    {
+      "name": "刚开放：3 个奖都还没刮开",
+      "open": true,
+      "expectOpen": {
+        "viewIncludes": { "summary": "刮开了 0 格，还剩 3 个奖" }
+      },
+      "steps": [
+        {
+          "who": "小明",
+          "input": "0",
+          "expect": {
+            "player": { "settled": null, "message": "请选 1 到 25 中的一格" }
+          }
+        }
+      ]
     }
-  ],
-  "params": {
-    "prizes": 3
-  }
+  ]
 }

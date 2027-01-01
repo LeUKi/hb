@@ -91,7 +91,7 @@ export type HbReason =
   /** 没完成或没通过人机验证 */
   | "human_check"
   /**
-   * 第一次提交要预留微通知，看的人关掉了弹窗（没预留，或者还不够），没有提交。是他
+   * 参加要预留微通知，看的人关掉了弹窗（没预留，或者还不够），没有参加、没有提交。是
    * 自己不参加，不是出错；弹窗开着时 hb.submit() 一直等着
    */
   | "notices"
@@ -114,7 +114,7 @@ export type HbReason =
   /** 判定器出错了，这次没有判定，可以再提交 */
   | "judge_failed"
   /**
-   * 提交的人太多、太频繁，或判定暂时不可用；判定器正在定时更新（wake()）时
+   * 提交的人太多、太频繁，或判定暂时不可用；判定器正在定时更新时
    * message 是原因，先显示它
    */
   | "try_later"
@@ -226,7 +226,7 @@ export type HbMe =
       } | null;
       /** 限时开奖：已经报了名 */
       registered: boolean;
-      /** 代码判定红包：参加过了（判定过他，hb.join() 那一次也算） */
+      /** 代码判定红包：参加过了（提交过也算） */
       joined: boolean;
       /** 代码判定红包：待结算，比如 "1.20"；还没被判定过、别的红包时 null */
       pending: string | null;
@@ -242,7 +242,7 @@ export type HbMe =
        */
       notices: number | null;
       /**
-       * 代码判定红包：判定器给他一个人定的下次更新（返回里的 player.timers，到时间执行
+       * 代码判定红包：判定器给这个人定的倒数（返回里这个人那一项的 timers，到时间执行
        * onUserTimer），早的在前；at 是服务器时间，毫秒，同 hb.now()。没有是 []
        */
       timers: { key: string; at: number }[];
@@ -282,7 +282,7 @@ export type HbIdentityResult =
       /** 令牌什么时候过期（ISO 时间）；过期了再调一次，不会再问他 */
       expiresAt: string;
       user: {
-        /** LINUX DO 数字 ID（字符串），同令牌的 sub、判定器的 submission.user.id */
+        /** LINUX DO 数字 ID（字符串），同令牌的 sub、判定器收到的 player.id */
         id: string;
         username: string;
         /** 昵称 */
@@ -299,7 +299,7 @@ export type HbIdentityResult =
 export type HbReserveReason =
   /** 他关掉了弹窗（没预留，或者还不够）：一条都没多留。是他自己不要，不是出错 */
   | "notices"
-  /** 还没参加过：第一次提交时红包页会自己问，不用网页管 */
+  /** 还没参加过：参加时红包页会自己问，不用网页管 */
   | "not_joined"
   /** 这个红包之后不会再通知他了（hb.me() 的 notices 是 null），或者微通知关着 */
   | "unavailable"
@@ -317,7 +317,7 @@ export type HbReserveResult =
   | { reserved: true; notices: number }
   | { reserved: false; reason: HbReserveReason; message?: string };
 
-/** 判定器给看的人写的一条提醒（返回里的 player.reminders），还没到时间的。 */
+/** 判定器给看的人写的一条提醒（返回里这个人那一项的 reminders），还没到时间的。 */
 export interface HbReminder {
   key: string;
   /** 什么时候私信他：服务器时间，毫秒，同 hb.now() */
@@ -365,7 +365,7 @@ export type HbShareResult =
   | { shared: true }
   | { shared: false; reason: HbShareReason };
 
-/** 判定器写给看的人自己的数据（判定结果的 player.view），只有他看得到。 */
+/** 判定器只写给看的人的数据（返回里这个人那一项的 view），别人看不到。 */
 export interface HbMyView {
   summary: string | null;
   data: unknown;
@@ -398,7 +398,7 @@ export interface HbMyJudgment extends Partial<HbMoved> {
 
 /** 参与名单里的一个人（hb.people()），同红包页的“参与”，谁都看得到。 */
 export interface HbPerson {
-  /** LINUX DO 数字 ID，同判定器的 submission.user.id */
+  /** LINUX DO 数字 ID，同判定器收到的 player.id */
   id: number;
   /** 昵称 */
   name: string;
@@ -412,7 +412,7 @@ export interface HbPerson {
 }
 
 /**
- * 一个参数的值，写法同判定器的 submission.params：金额是多少个最小单位的整数（LDC 和🐟
+ * 一个参数的值，写法同判定器收到的 params：金额是多少个最小单位的整数（LDC 和🐟
  * 的最小单位是 0.01，0.50 LDC 是 50），时间是毫秒、精确到分钟，开关是 true、false，选项是
  * 它的 value，列表是文字的数组，表格是一行一个对象。没填的是 null，表格里没填的格子也是。
  * 金额写成文字（<input> 的 value）不收，先换算：
@@ -473,8 +473,8 @@ export interface Hb {
     theme: "light" | "dark";
     /**
      * 链接参数：看的人打开红包页时，链接后面带的 ?p= 的值（1–64 个字母、数字、
-     * - 或 _），没有时 null。只用来显示（比如“你是来帮谁砍的”）：他提交时红包站把它
-     * 交给判定器（submission.param），网页不用转交。谁都能改链接，只能当线索。
+     * - 或 _），没有时 null。只用来显示（比如“你是来帮谁砍的”）：参加、提交时红包站
+     * 把它交给判定器（函数收到的 param），网页不用转交。谁都能改链接，只能当线索。
      */
     param: string | null;
   }>;
@@ -527,7 +527,7 @@ export interface Hb {
   /**
    * 请红包页弹出它的分享窗口；所有带附带网页的红包都能用。要在看的人点了网页里的
    * 按钮时调用，否则报错（error.code 是 no_gesture）。链接后面的 ?p= 是判定器给
-   * 这个人写的 player.param，没写就不带；网页定不了它。text 可选：一行字，最多 60 个字，
+   * 这个人写的 param，没写就不带；网页定不了它。text 可选：一行字，最多 60 个字，
    * 放在分享内容的第一行；写错了报 TypeError。
    */
   share(options?: { text?: string }): Promise<HbShareResult>;
@@ -558,7 +558,7 @@ export interface Hb {
     next: string | null;
   } | null>;
   /**
-   * 所有判定过的人，按第一次被判定的先后，已经在里面的人顺序不会变；看的人没登录
+   * 所有参加过的人，按参加的先后，已经在里面的人顺序不会变；看的人没登录
    * 也有，不是代码判定红包时是 []。选人、画座位用它，不用让判定器把名单写进公开
    * 数据。有人提交时 hb.on("hongbao") 会收到新的 judged，那时再调一次就有新来的人。
    */

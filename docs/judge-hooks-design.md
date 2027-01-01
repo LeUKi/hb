@@ -2,7 +2,7 @@
 
 `judge.js` 多一种写法：发生一件事，红包站就执行对应的那个函数，比如有人参加执行 `onUserJoin`，某个人的倒数到了执行 `onUserTimer`，后端推送结果执行 `onBackendEvent`。原来的写法（`judge`、`wake`、`setup`）一直能用，一份代码只能用一种。
 
-给写判定器的人看的完整规则在开发包的 [AGENTS.md “事件处理函数”](../kit/AGENTS.md#事件处理函数)，类型以 [judge.d.ts](../kit/judge.d.ts) 为准。这份只写它们没写的：为什么这样定、网站里怎么做、上线和退回要注意什么。源码注释里写的 “§3” 指这里的节号，注释和类型里的 hook 就是事件处理函数。
+给写判定器的人看的完整规则在开发包的 [AGENTS.md “写判定器”](../kit/AGENTS.md#写判定器)，类型以 [judge.d.ts](../kit/judge.d.ts) 为准。这份只写它们没写的：为什么这样定、网站里怎么做、上线和退回要注意什么。源码注释里写的 “§3” 指这里的节号，注释和类型里的 hook 就是事件处理函数。
 
 相关文档：[定时更新和微通知](judge-wake-design.md)（旧写法的）、[多人和待结算](multi-prize-design.md)、[公开数据和 SDK](judge-page-design.md)、[身份令牌](page-identity-design.md)、[判定记录](judge-records-design.md)、[加注](raise-design.md)、[模拟器](kit-simulator-design.md)。
 

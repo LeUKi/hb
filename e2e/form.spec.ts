@@ -1212,7 +1212,7 @@ test.describe("发红包", () => {
     await expect(page.locator("#ai")).toHaveCount(1);
   });
 
-  test("做一个玩法：九种做法接着读哪里，一段给 AI 的说明，详细文档都能到", async ({
+  test("做一个玩法：从想玩法开始，八种做法接着读哪里，一段给 AI 的说明，详细文档都能到", async ({
     page,
   }) => {
     await mockSession(page, viewer);
@@ -1222,10 +1222,21 @@ test.describe("发红包", () => {
     await expect(
       page.getByRole("heading", { name: "做一个玩法" }),
     ).toBeVisible();
+    // The order the page walks in: the game first, the code last.
+    await expect(page.locator("main section h2")).toHaveText([
+      "先想玩法",
+      "红包的一生",
+      "按需要挑能力",
+      "选一种做法",
+      "写、测、开一个小红包试",
+      "给 AI 的说明",
+      "常见问题",
+      "详细文档",
+    ]);
     const list = page.locator("section", {
       has: page.getByRole("heading", { name: "选一种做法" }),
     });
-    await expect(list.getByRole("listitem")).toHaveCount(9);
+    await expect(list.getByRole("listitem")).toHaveCount(8);
     await expect(list.getByText(/跨天/)).toBeVisible();
     await expect(
       list.getByRole("link", { name: "附带网页 · 接入说明" }),
@@ -1237,7 +1248,7 @@ test.describe("发红包", () => {
     ).toHaveAttribute("href", /AGENTS\.md#中大型游戏游戏放在自己的服务上$/);
     await expect(page.getByText(/人机验证默认不开/)).toBeVisible();
     await expect(
-      page.getByText(/游戏放在自己的服务上，领取时验凭证：/),
+      page.getByText(/玩的游戏：游戏放在自己的服务上。要写：/),
     ).toBeVisible();
     await page
       .locator("section", {

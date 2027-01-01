@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   cpSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -70,6 +71,61 @@ function kit(files: Record<string, unknown>) {
     );
   return dir;
 }
+
+/** simulate.json of two examples while they were written with judge(). */
+const JUDGE_STYLE_PLANS = {
+  "number-bomb": {
+    hongbao: { title: "数字炸弹", total: 3000 },
+    params: { max: 100, bombs: 3 },
+    submissions: [
+      { who: "小明", input: "50" },
+      { who: "小红", input: "25" },
+      { who: "小刚", input: "12" },
+      { who: "小明", input: "6" },
+      { who: "小红", input: "9" },
+      { who: "小刚", input: "10" },
+      { who: "小明", input: "11" },
+      { who: "小红", input: "50" },
+      { who: "小刚", input: "70" },
+    ],
+  },
+  "timed-guess": {
+    hongbao: { title: "限时竞猜", openedAt: "2026-10-24T12:00:00+08:00" },
+    params: { rounds: 2, minutes: 10 },
+    submissions: [
+      { who: "小明", input: "大" },
+      { who: "小红", input: "小" },
+      { who: "小刚", input: "小", at: "2026-10-24T12:12:00+08:00" },
+    ],
+  },
+};
+/**
+ * An example as it was written with judge(), wake() and setup(), before the
+ * kit's moved to 事件处理函数: the code fixtures/judge-v5 keeps, with the
+ * example's own page. 判定器 written so are deployed and maintained, so the
+ * commands stay tried on them.
+ */
+function judgeStyle(name: keyof typeof JUDGE_STYLE_PLANS) {
+  const kept = JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, `fixtures/judge-v5/${name}.json`),
+      "utf8",
+    ),
+  );
+  const dir = kit({
+    "judge.js": kept.code,
+    "tests.json": kept.tests,
+    "simulate.json": JUDGE_STYLE_PLANS[name],
+  });
+  const page = join(kitDir, "examples", name, "page");
+  if (existsSync(page)) cpSync(page, join(dir, "page"), { recursive: true });
+  return dir;
+}
+/** 数字炸弹 both ways: what the site does to both is tried on both. */
+const BOMBS: [string, () => string][] = [
+  ["事件处理函数", () => join(kitDir, "examples/number-bomb")],
+  ["judge()", () => judgeStyle("number-bomb")],
+];
 
 /** A command's lines and exit code, nothing printed. */
 async function run<T extends { exitCode: number }>(
@@ -343,7 +399,7 @@ describe("npm run check", () => {
     expect(fingerprint).toBe(sha);
     expect(lines.slice(0, 3)).toEqual([
       "✓ import 都在清单里",
-      "✓ 代码能加载、导出了 judge",
+      "✓ 代码能加载，导出了 onUserSubmit",
       expect.stringMatching(/^✓ 测试 (\d+) \/ \1 通过$/),
     ]);
     expect(lines).toContain(`  代码指纹 ${sha}`);
@@ -1739,7 +1795,7 @@ describe("协议第四版：公开数据、动态和结束", () => {
 // §15.5), the two with 定时更新, 限时竞猜 and 少数决
 // (docs/judge-wake-design.md §8), and 帖子里猜数字, with a backend
 // (docs/judge-hooks-design.md §3): each passes its own tests and its check,
-// declarations and all.
+// declarations and all. Every one but 少数决 is written with 事件处理函数.
 describe("kit/examples", () => {
   const examples = [
     "guess-number",
@@ -1761,6 +1817,31 @@ describe("kit/examples", () => {
     expect(checked.lines).toContain("✓ 参数表单预览");
     expect(checked.exitCode).toBe(0);
   });
+
+  it("are written with 事件处理函数, as the template is, but for 少数决", () => {
+    const folders = readdirSync(join(kitDir, "examples"), {
+      withFileTypes: true,
+    }).flatMap((entry) => (entry.isDirectory() ? entry.name : []));
+    expect(folders).toHaveLength(13);
+    const guide = readFileSync(join(kitDir, "examples/README.md"), "utf8");
+    for (const name of [...folders.map((one) => `examples/${one}`), "."]) {
+      const old = name === "examples/minority";
+      const read = (file: string) =>
+        readFileSync(join(kitDir, name, file), "utf8");
+      expect(/^export (async )?function judge\b/m.test(read("judge.js"))).toBe(
+        old,
+      );
+      const up = name === "." ? "./" : "../../";
+      for (const file of ["tests", "simulate"])
+        if (existsSync(join(kitDir, name, `${file}.json`)))
+          expect(JSON.parse(read(`${file}.json`)).$schema).toBe(
+            `${up}${file}${old ? "" : ".hooks"}.schema.json`,
+          );
+      // Each is in the README's table of what to start from.
+      if (name !== ".")
+        expect(guide).toContain(`\`${name.slice("examples/".length)}\``);
+    }
+  });
 });
 
 // 游戏放在自己的服务上 (docs/kit-game-guide-design.md §5): the sample's
@@ -1777,7 +1858,224 @@ describe("kit/examples/game-service", () => {
     expect(file("judge.js")).toContain("points: true");
     expect(file("tests.json")).toContain('"points"');
   }, 40_000);
+
+  it("takes push.mjs as forum-guess has it: one file, in both", () => {
+    const [here, there] = ["game-service", "forum-guess"].map((name) =>
+      readFileSync(join(kitDir, "examples", name, "service/push.mjs"), "utf8"),
+    );
+    expect(here).toBe(there);
+  });
+
+  it("its service plays a round with who joined, and at the end says what each won", async () => {
+    const dir = join(kitDir, "examples/game-service");
+    const { service: port, site: sitePort } = await freePorts();
+    const local = `http://127.0.0.1:${port}`;
+    const keys = mkdtempSync(join(tmpdir(), "hb-game-"));
+    made.push(keys);
+    const service = spawn("bun", ["run", join(dir, "service/server.ts")], {
+      env: {
+        ...process.env,
+        NODE_ENV: "development",
+        PORT: String(port),
+        SITE: `http://127.0.0.1:${sitePort}`,
+        PAGE: local,
+        DB: join(keys, "game.sqlite"),
+        KEY_FILE: join(keys, "voucher.jwk"),
+        PUSH_KEY_FILE: join(keys, "push.json"),
+      },
+      stdio: "ignore",
+    });
+    let page: Awaited<ReturnType<typeof startPage>> | undefined;
+    try {
+      const at = (path: string) => fetch(`${local}${path}`);
+      await expect
+        .poll(
+          () =>
+            at("/health").then(
+              (one) => one.ok,
+              () => false,
+            ),
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+      // What is deployed: judge.js with this service's own key.
+      const judge = await (await at("/judge/judge.js")).text();
+      expect(
+        (
+          await run(testCommand, {
+            dir: kit({
+              "judge.js": judge,
+              "tests.json": await (await at("/judge/tests.json")).text(),
+            }),
+          })
+        ).exitCode,
+      ).toBe(0);
+      const published = await (await at("/.well-known/hb-keys.json")).json();
+      expect(published.keys).toHaveLength(1);
+      expect(published.keys[0]).not.toHaveProperty("d");
+      // Only the site asks for what each won.
+      expect((await at("/api/result")).status).toBe(403);
+
+      page = await startPage({
+        root: kit({
+          "judge.js": judge,
+          "simulate.json": {
+            params: { level: "easy", rounds: 2, prize: 30 },
+            steps: [{ hook: "onUserJoin", who: "小明" }],
+          },
+        }),
+        port: sitePort,
+        local,
+        print: () => {},
+      });
+      const { hostUrl } = page;
+      const ask = async (path: string, body?: unknown) =>
+        (
+          await fetch(
+            `${hostUrl}${path}`,
+            body === undefined
+              ? {}
+              : { method: "POST", body: JSON.stringify(body) },
+          )
+        ).json();
+      const identify = async (who: string, nonce: string) =>
+        (await ask("/api/identity", { who, nonce })).token as string;
+
+      const stranger = await talk(local);
+      stranger.send({ t: "nonce" });
+      const first = await stranger.until("nonce");
+      stranger.send({
+        t: "auth",
+        token: await identify("小红", String(first.nonce)),
+      });
+      expect((await stranger.until("deny", "hello")).t).toBe("deny");
+      stranger.close();
+
+      expect((await ask("/api/join", { who: "小明" })).result.judged).toBe(
+        true,
+      );
+      const player = await talk(local);
+      player.send({ t: "nonce" });
+      const { nonce } = await player.until("nonce");
+      player.send({
+        t: "auth",
+        token: await identify("小明", String(nonce)),
+      });
+      expect((await player.until("deny", "hello")).t).toBe("hello");
+      player.send({ t: "play" });
+      expect(await winRound(player)).toMatchObject({ won: true, amount: 30 });
+      player.close();
+
+      // Half way, and gone: 小明 handed nothing in. The judge asks.
+      const ended = await ask("/api/end", {});
+      expect(ended.state.settled).toEqual([{ name: "小明", amount: "0.30" }]);
+      const mine = await ask(`/api/me?who=${encodeURIComponent("小明")}`);
+      expect(mine.settled).toBe("0.30");
+    } finally {
+      await page?.close();
+      service.kill();
+    }
+  }, 60_000);
+
+  it("its service's own tests pass", () => {
+    // Throws when one fails.
+    execFileSync("bun", ["test"], {
+      cwd: join(kitDir, "examples/game-service"),
+      stdio: "pipe",
+    });
+  }, 60_000);
 });
+
+/** Ports nothing listens on now: one for a service, and the simulator's, which takes the next one too. */
+async function freePorts() {
+  const { createServer } = await import("node:net");
+  const held: import("node:net").Server[] = [];
+  const hold = (port: number) =>
+    new Promise<number>((done) => {
+      const server = createServer();
+      server.once("error", () => done(0));
+      server.listen(port, "127.0.0.1", () => {
+        held.push(server);
+        const address = server.address();
+        done(address && typeof address === "object" ? address.port : 0);
+      });
+    });
+  const service = await hold(0);
+  let site = await hold(0);
+  while (!(await hold(site + 1))) site = await hold(0);
+  for (const server of held) await new Promise((done) => server.close(done));
+  return { service, site };
+}
+
+type Said = { t: string; [key: string]: unknown };
+
+/** game-service's WebSocket, as its page opens it. */
+async function talk(service: string) {
+  const inbox: Said[] = [];
+  let wake = () => {};
+  // Node's own takes headers, which the DOM's types have no word for.
+  const socket = new (
+    WebSocket as unknown as new (
+      url: string,
+      options: { headers: Record<string, string> },
+    ) => WebSocket
+  )(`${service.replace(/^http/, "ws")}/ws`, { headers: { origin: service } });
+  socket.addEventListener("message", ({ data }) => {
+    inbox.push(JSON.parse(String(data)));
+    wake();
+  });
+  await new Promise<void>((open, fail) => {
+    socket.addEventListener("open", () => open());
+    socket.addEventListener("error", () => fail(new Error("no WebSocket")));
+  });
+  return {
+    send: (said: Said) => socket.send(JSON.stringify(said)),
+    close: () => socket.close(),
+    /** The next of these kinds, in the order they came. */
+    async until(...kinds: string[]) {
+      for (;;) {
+        const at = inbox.findIndex((one) => kinds.includes(one.t));
+        const found = at < 0 ? undefined : inbox.splice(at, 1)[0];
+        if (found) return found;
+        await new Promise<void>((done) => {
+          wake = done;
+        });
+      }
+    },
+  };
+}
+
+/** One round played with a perfect memory: never more than six wrong of 12. */
+async function winRound(player: Awaited<ReturnType<typeof talk>>) {
+  const size = Number((await player.until("state")).size);
+  const faces = new Map<number, unknown>();
+  const matched = new Set<number>();
+  const fresh = () =>
+    Array.from({ length: size }, (_, i) => i).find((i) => !faces.has(i)) ?? 0;
+  const twin = (i: number) =>
+    [...faces.keys()].find(
+      (j) => j !== i && !matched.has(j) && faces.get(j) === faces.get(i),
+    );
+  const flip = async (i: number) => {
+    // The service takes ten a second.
+    await new Promise((done) => setTimeout(done, 110));
+    player.send({ t: "flip", i });
+    const told = await player.until("flip");
+    faces.set(i, told.face);
+    return told;
+  };
+  for (;;) {
+    const known = [...faces.keys()].find(
+      (i) => !matched.has(i) && twin(i) !== undefined,
+    );
+    const one = known ?? fresh();
+    await flip(one);
+    const two = twin(one) ?? fresh();
+    const told = await flip(two);
+    if (told.match) matched.add(one).add(two);
+    if (told.result) return told.result;
+  }
+}
 
 // 判定器带的标题和说明 (docs/judge-square-design.md §4.1).
 describe("hongbao.title 和 hongbao.note", () => {
@@ -1979,7 +2277,7 @@ export async function judge({ user }) {
   it("npm run page: the 红包 page and the page on two addresses, the SDK pointed here, submissions judged by judge.js", async () => {
     const lines: string[] = [];
     const page = await startPage({
-      root: join(kitDir, "examples/number-bomb"),
+      root: judgeStyle("number-bomb"),
       port: 0,
       cooldown: 60,
       // 链接参数 (--param): the ?p= the 红包 page is opened with.
@@ -2225,44 +2523,48 @@ export async function judge({ user }) {
     }
   });
 
-  it("npm run page: two submissions at once are judged one after the other, as on the site", async () => {
-    const page = await startPage({
-      root: join(kitDir, "examples/number-bomb"),
-      port: 0,
-      cooldown: 0,
-      print: () => {},
-    });
-    try {
-      const submit = async (who: string, input: string) =>
-        (
-          await fetch(`${page.hostUrl}/api/submit`, {
-            method: "POST",
-            body: JSON.stringify({ who, input }),
-          })
-        ).json();
-      const together = await Promise.all([
-        submit("小明", "60"),
-        submit("小红", "60"),
-      ]);
-      // The second sees the first's guess: never both safe at 60.
-      expect(
-        together.filter((answer) => answer.result.reply?.startsWith("安全"))
-          .length,
-      ).toBeLessThanOrEqual(1);
-      const state = await (await fetch(`${page.hostUrl}/api/state`)).json();
-      expect(state.hongbao.judged).toBe(2);
-      // 加注 needs meta.raise here too.
-      const refused = await fetch(`${page.hostUrl}/api/raise`, {
-        method: "POST",
-        body: JSON.stringify({ who: "小明", amount: 500 }),
+  it.each(BOMBS)(
+    "npm run page: two submissions at once are judged one after the other, as on the site（%s）",
+    async (_, root) => {
+      const page = await startPage({
+        root: root(),
+        port: 0,
+        cooldown: 0,
+        print: () => {},
       });
-      expect(await refused.json()).toEqual({
-        error: "判定器的 meta 里没写 raise: true，不能加注",
-      });
-    } finally {
-      await page.close();
-    }
-  }, 40_000);
+      try {
+        const submit = async (who: string, input: string) =>
+          (
+            await fetch(`${page.hostUrl}/api/submit`, {
+              method: "POST",
+              body: JSON.stringify({ who, input }),
+            })
+          ).json();
+        const together = await Promise.all([
+          submit("小明", "60"),
+          submit("小红", "60"),
+        ]);
+        // The second sees the first's guess: never both safe at 60.
+        expect(
+          together.filter((answer) => answer.result.reply?.startsWith("安全"))
+            .length,
+        ).toBeLessThanOrEqual(1);
+        const state = await (await fetch(`${page.hostUrl}/api/state`)).json();
+        expect(state.hongbao.judged).toBe(2);
+        // 加注 needs meta.raise here too.
+        const refused = await fetch(`${page.hostUrl}/api/raise`, {
+          method: "POST",
+          body: JSON.stringify({ who: "小明", amount: 500 }),
+        });
+        expect(await refused.json()).toEqual({
+          error: "判定器的 meta 里没写 raise: true，不能加注",
+        });
+      } finally {
+        await page.close();
+      }
+    },
+    40_000,
+  );
 
   it("npm run page: a submission carries the ?p= of its 红包 page, and /api/me what the code wrote for them (docs/liebian-design.md §1)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hb-param-"));
@@ -2293,73 +2595,76 @@ export async function judge({ user }) {
   }, 40_000);
 
   // docs/raise-design.md §10: a game's own server is tried against it.
-  it("npm run page: 加注 grows the pool, and 红包信息 says who and how much", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "hb-raise-"));
-    made.push(dir);
-    cpSync(join(kitDir, "examples/number-bomb"), dir, { recursive: true });
-    const judge = join(dir, "judge.js");
-    const code = readFileSync(judge, "utf8");
-    expect(code).toContain("export const meta = {");
-    writeFileSync(
-      judge,
-      code.replace(
-        "export const meta = {",
-        "export const meta = { raise: true,",
-      ),
-    );
-    const page = await startPage({ root: dir, port: 0, print: () => {} });
-    const raise = async (body: unknown) =>
-      (
-        await fetch(`${page.hostUrl}/api/raise`, {
-          method: "POST",
-          body: JSON.stringify(body),
-        })
-      ).json();
-    const info = async () =>
-      (await fetch(`${page.hostUrl}/api/hongbao/test`)).json();
-    try {
-      const before = await info();
-      expect(before).toMatchObject({ raised: "0.00", raises: [] });
-      expect(
-        (await raise({ who: "小明", amount: 500 })).state.hongbao,
-      ).toMatchObject({
-        raised: "5.00",
-        pool: ((before.units.pool + 500) / 100).toFixed(2),
-      });
-      await raise({ who: "小红", amount: 100 });
-      expect(await info()).toMatchObject({
-        raised: "6.00",
-        raises: [
-          { n: 1, username: "小明", amount: "5.00", units: 500 },
-          { n: 2, username: "小红", amount: "1.00", units: 100 },
-        ],
-        units: {
-          pool: before.units.pool + 600,
-          raised: 600,
-          unclaimed: before.units.unclaimed + 600,
-        },
-      });
-      expect(await raise({ who: "小明", amount: 0 })).toEqual({
-        error: "amount 要是正整数",
-      });
-      await fetch(`${page.hostUrl}/api/end`, { method: "POST", body: "{}" });
-      expect(await raise({ who: "小明", amount: 500 })).toEqual({
-        error: "红包已经结束，不能加注",
-      });
-    } finally {
-      await page.close();
-    }
-  }, 40_000);
+  it.each(BOMBS)(
+    "npm run page: 加注 grows the pool, and 红包信息 says who and how much（%s）",
+    async (_, root) => {
+      const dir = mkdtempSync(join(tmpdir(), "hb-raise-"));
+      made.push(dir);
+      cpSync(root(), dir, { recursive: true });
+      const judge = join(dir, "judge.js");
+      const code = readFileSync(judge, "utf8");
+      expect(code).toContain("export const meta = {");
+      writeFileSync(
+        judge,
+        code.replace(
+          "export const meta = {",
+          "export const meta = { raise: true,",
+        ),
+      );
+      const page = await startPage({ root: dir, port: 0, print: () => {} });
+      const raise = async (body: unknown) =>
+        (
+          await fetch(`${page.hostUrl}/api/raise`, {
+            method: "POST",
+            body: JSON.stringify(body),
+          })
+        ).json();
+      const info = async () =>
+        (await fetch(`${page.hostUrl}/api/hongbao/test`)).json();
+      try {
+        const before = await info();
+        expect(before).toMatchObject({ raised: "0.00", raises: [] });
+        expect(
+          (await raise({ who: "小明", amount: 500 })).state.hongbao,
+        ).toMatchObject({
+          raised: "5.00",
+          pool: ((before.units.pool + 500) / 100).toFixed(2),
+        });
+        await raise({ who: "小红", amount: 100 });
+        expect(await info()).toMatchObject({
+          raised: "6.00",
+          raises: [
+            { n: 1, username: "小明", amount: "5.00", units: 500 },
+            { n: 2, username: "小红", amount: "1.00", units: 100 },
+          ],
+          units: {
+            pool: before.units.pool + 600,
+            raised: 600,
+            unclaimed: before.units.unclaimed + 600,
+          },
+        });
+        expect(await raise({ who: "小明", amount: 0 })).toEqual({
+          error: "amount 要是正整数",
+        });
+        await fetch(`${page.hostUrl}/api/end`, { method: "POST", body: "{}" });
+        expect(await raise({ who: "小明", amount: 500 })).toEqual({
+          error: "红包已经结束，不能加注",
+        });
+      } finally {
+        await page.close();
+      }
+    },
+    40_000,
+  );
 });
 
 // 定时更新, 微通知 and 封票 in the five commands (docs/judge-wake-design.md
-// §8), on 限时竞猜: two rounds of 10 minutes, opened at 12:00.
+// §8), on 限时竞猜 as written with judge(), setup() and wake(): two rounds
+// of 10 minutes, opened at 12:00. With 事件处理函数: judge-hooks.test.ts.
 describe("定时更新、微通知和结束前保密", () => {
-  const example = join(kitDir, "examples/timed-guess");
+  const example = judgeStyle("timed-guess");
   const GUESS = readFileSync(join(example, "judge.js"), "utf8");
-  const SIMULATION = JSON.parse(
-    readFileSync(join(example, "simulate.json"), "utf8"),
-  );
+  const SIMULATION = JUDGE_STYLE_PLANS["timed-guess"];
   /** The example with its last wake() going wrong. */
   const BROKEN = GUESS.replace(
     "const dice = ",
@@ -3083,10 +3388,10 @@ export const wake = () => ({});`,
 // (2026-11-01): every countdown in a page was off.
 describe("npm run page: the red packet's clock", () => {
   /** number-bomb with simulate.json's now moved, or as it is (2026-10-24). */
-  function bombAt(now?: string) {
+  function bombAt(now?: string, from = join(kitDir, "examples/number-bomb")) {
     const dir = mkdtempSync(join(tmpdir(), "hb-clock-"));
     made.push(dir);
-    cpSync(join(kitDir, "examples/number-bomb"), dir, { recursive: true });
+    cpSync(from, dir, { recursive: true });
     if (now) {
       const file = join(dir, "simulate.json");
       writeFileSync(
@@ -3099,14 +3404,16 @@ describe("npm run page: the red packet's clock", () => {
   const post = async (url: string, body: unknown) =>
     (await fetch(url, { method: "POST", body: JSON.stringify(body) })).json();
 
-  it.each([
-    ["before today", undefined],
-    ["after today", "2027-06-01T12:00:00+08:00"],
-  ])(
+  it.each(
+    BOMBS.flatMap(([written, root]) => [
+      [`before today, ${written}`, undefined, root] as const,
+      [`after today, ${written}`, "2027-06-01T12:00:00+08:00", root] as const,
+    ]),
+  )(
     "%s: the clock moves on from now; cooldownUntil, expiresAt and 快进到截止 on it",
-    async (_, now) => {
+    async (_, now, root) => {
       const page = await startPage({
-        root: bombAt(now),
+        root: bombAt(now, root()),
         port: 0,
         cooldown: 3,
         print: () => {},

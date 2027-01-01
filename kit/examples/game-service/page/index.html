@@ -1,11 +1,13 @@
 <!doctype html>
 <!--
-  翻牌配对的网页：线上由服务自己给（WebSocket 同源），本机由模拟器给（npm run page -- examples/game-service，
-  服务另开：bun run dev）。照 AGENTS.md 的“做游戏的经验”：
+  翻牌配对的网页，由服务自己给，WebSocket 同源；本机由模拟器转一道（见 README.md）。照 AGENTS.md 的
+  “做游戏的经验”：
+  - 点“开始”先 hb.join() 参加，再连服务：没参加的人赢了也发不到，服务不让进；
   - 第一屏：标题、一句怎么玩、规则卡（这个红包的参数）、游戏里还剩、排行榜、开始按钮；
-  - 单独打开时只说到红包页里去玩；没登录、不在范围、还没开放、领过了、玩到一半回来，都有一句话和下一步；
+  - 单独打开时只说到红包页里去玩；没登录、不在范围、还没开放、到账了、玩到一半回来，都有一句话和下一步；
   - 先按手机竖屏做，宽屏分两栏；牌够大、点哪张翻哪张，不靠悬停；没有每帧的循环；
-  - 结束时服务签好凭证，网页马上 hb.submit() 替他领；冷却、忙、网页藏在后面时过一会儿再领。
+  - 玩完了服务签好凭证，网页马上 hb.submit() 替玩家领；冷却、忙、网页藏在后面时过一会儿再领。
+    没领成也不要紧：服务过半分钟会替玩家推送，红包结束时还会一起结算。
 -->
 <html lang="zh-CN">
   <head>
@@ -92,6 +94,15 @@
       };
       const OVER = { rounds: "你的几局都玩完了。", empty: "游戏里的奖励分完了。", closing: "快截止了，游戏停了。", ended: "红包已经结束了。" };
       const CLOSED = { empty: "游戏里的奖励已经分完了。", closing: "快截止了，不再开新局。", ended: "红包已经结束了。" };
+      // hb.join() 没参加成时说什么；红包站带了 message 的先用它的
+      const JOIN = {
+        denied: "还没参加：要点“允许”才能玩。",
+        human_check: "还没参加：要先通过人机验证。",
+        not_in_scope: "你不能领这个红包。",
+        not_open: "红包还没开放。",
+        ended: "红包已经结束了。",
+        paused: "红包暂停领取了，请稍后再来。",
+      };
       const STATE = { playing: "在玩", unclaimed: "还没领", claimed: "已领" };
       // 服务：线上和网页同源；本机开发时网页在模拟器上（localhost），服务在 bun run dev 开的地址
       const SERVICE = location.hostname === "localhost" ? "http://127.0.0.1:8800" : location.origin;
@@ -104,7 +115,6 @@
         ws: null, authed: false, joining: false, intent: "", replaced: false, delay: 1000,
         game: null, busy: false, claiming: false, inGame: false,
       };
-      const playedKey = () => `game-service.${S.id}`;
       const digits = () => (S.step.includes(".") ? S.step.split(".")[1].length : 0);
       const money = (units) => `${(units * Number(S.step)).toFixed(digits())} ${S.unit}`;
 
@@ -134,21 +144,45 @@
         S.unit = hongbao.unit;
         S.step = hongbao.step;
         renderRules();
-        hb.on("me", () => { if (!S.inGame && !S.joining && !S.authed) void gate(); });
+        // 到账了（自己领的、服务推送的、红包结束时一起结算的）就说领到多少
+        hb.on("me", (me) => {
+          if (S.claiming) return;
+          if (me.settled) return saySettled(me);
+          if (!S.inGame && !S.joining && !S.authed) void gate();
+        });
         await gate();
       }
+
+      const saySettled = (me) => say(me.claim ? `你领到了 ${me.claim.amount} ${me.claim.unit}。` : "已经结算了，这次没有领到。");
 
       async function gate() {
         void peekBoard();
         const me = await hb.me();
         if (!me.signedIn) return say("登录以后才能玩。", ["登录", () => hb.login()]);
-        if (me.settled) return say(me.claim ? `你已经领取了 ${me.claim.amount} ${me.claim.unit}。` : "你已经领取过了。");
+        if (me.settled) return saySettled(me);
         if (me.open === false && me.why === "not_in_scope") return say("你不能领这个红包。");
         if (me.open === false && me.why === "not_open") return say("红包还没开放。");
-        // 玩过的回来：直接认人（不会再问他），看他那一局
-        if (localStorage.getItem(playedKey())) return join("look");
+        // 参加过的回来：允许过的直接认人（不会再问），看玩到哪儿了；没允许过的等点了按钮再要
+        if (me.joined && me.allowed) return enter("look");
         if (me.open === false && me.why === "ended") return say("红包已经结束了。");
-        say("", ["开始", () => join("play")]);
+        say("", ["开始", start]);
+      }
+
+      /** 点“开始”：先参加，再连服务 */
+      async function start() {
+        S.joining = true;
+        say("正在参加…");
+        let r;
+        try {
+          r = await hb.join();
+        } catch {
+          r = { judged: false, reason: "error" };
+        }
+        if (r.judged || r.reason === "already_joined") return enter("play");
+        S.joining = false;
+        if (r.reason === "login") return say("登录以后才能玩。", ["登录", () => hb.login()]);
+        const why = r.message || JOIN[r.reason] || (r.reason === "cooldown" ? `等 ${r.seconds} 秒再点。` : "没参加成，再点一次。");
+        say(why, ["not_in_scope", "not_open", "ended"].includes(r.reason) ? undefined : ["开始", start]);
       }
 
       /** 规则卡：开放后参数就不变了；认过人以后用服务读到的，加上游戏里还剩 */
@@ -179,7 +213,7 @@
       async function peekBoard() {
         try {
           const r = await (await fetch(`${SERVICE}/api/board?hb=${encodeURIComponent(S.id)}`)).json();
-          if (S.hello) return; // 认过人以后用服务推过来的
+          if (S.hello) return; // 认过人以后用服务发过来的
           S.board = r.board ?? [];
           if (r.left !== null) S.left = r.left;
           renderBoard();
@@ -190,7 +224,7 @@
       }
 
       // ---- 连服务、认人 ----
-      function join(intent) {
+      function enter(intent) {
         S.intent = intent;
         S.replaced = false;
         if (S.authed && S.ws?.readyState === 1) return intent === "play" && send({ t: "play" });
@@ -226,8 +260,8 @@
         S.joining = false;
         S.ws?.close();
         if (id.reason === "login") return say("登录以后才能玩。", ["登录", () => hb.login()]);
-        if (id.reason === "denied") return say("要允许翻牌配对确认你是谁，才能开始。", ["重试", () => join(S.intent || "play")]);
-        say(id.message || "没能确认你是谁，请重试。", ["重试", () => join(S.intent || "play")]);
+        if (id.reason === "denied") return say("要允许翻牌配对知道你是谁，才能开始。", ["重试", () => enter(S.intent || "play")]);
+        say(id.message || "没能确认你是谁，请重试。", ["重试", () => enter(S.intent || "play")]);
       }
 
       function onMessage(m) {
@@ -236,7 +270,7 @@
           case "deny":
             S.joining = false;
             S.ws?.close();
-            return say(m.why, m.retry ? ["重试", () => join(S.intent || "play")] : undefined);
+            return say(m.why, m.retry ? ["重试", () => enter(S.intent || "play")] : undefined);
           case "hello": return onHello(m);
           case "closed": return say(CLOSED[m.why] ?? "现在开不了新局。");
           case "state": return showGame(m);
@@ -249,7 +283,7 @@
             return renderBoard();
           case "elsewhere":
             S.replaced = true;
-            return say("你在别的网页里接着玩了。", ["在这里玩", () => join("play")]);
+            return say("你在别的网页里接着玩了。", ["在这里玩", () => enter("play")]);
         }
       }
 
@@ -270,12 +304,11 @@
         if (S.inGame || S.intent === "play") {
           if (!run && m.paused) return say("红包暂停领取了，请稍后再来。");
           if (!run && m.why) return say(CLOSED[m.why] ?? "现在开不了新局。");
-          localStorage.setItem(playedKey(), "1");
           return send({ t: "play" });
         }
-        if (run) return say(`你玩到第 ${run.round} 局，已得 ${money(run.total)}。`, ["接着玩", () => join("play")]);
+        if (run) return say(`你玩到第 ${run.round} 局，已得 ${money(run.total)}。`, ["接着玩", () => enter("play")]);
         if (m.why) return say(CLOSED[m.why] ?? "现在开不了新局。");
-        say("", ["开始", () => join("play")]);
+        say("", ["开始", () => enter("play")]);
       }
 
       // ---- 一局 ----
@@ -338,7 +371,7 @@
           S.busy = false;
           return showResult(m.result);
         }
-        // 翻错：两张都给他看一眼再盖回去
+        // 翻错：两张都看一眼再盖回去
         setCard(m.i, m.face, "open");
         setTimeout(() => {
           setCard(m.i, null);
@@ -362,14 +395,13 @@
       function onOver(m) {
         S.inGame = false;
         const why = OVER[m.reason] ?? "";
-        if (!m.voucher) {
-          localStorage.removeItem(playedKey());
-          return say(`${why}这次没有拿到奖励。`);
-        }
+        if (!m.total) return say(`${why}这次没有拿到奖励。`);
+        // 红包结束了：不用交凭证，判定器问过服务，会一起结算
+        if (!m.voucher) return say(`${why}你一共得了 ${money(m.total)}，会自动结算给你。`);
         void claim(m.voucher, m.total, why);
       }
 
-      /** 把凭证交给判定器领取；冷却、忙、网页藏在后面就过一会儿再交，不用他自己点 */
+      /** 把凭证交给判定器领取；冷却、忙、网页藏在后面就过一会儿再交，不用玩家自己点 */
       async function claim(voucher, total, why) {
         if (S.claiming) return;
         S.claiming = true;
@@ -384,7 +416,6 @@
         }
         S.claiming = false;
         if (r.judged) {
-          localStorage.removeItem(playedKey());
           if (r.claimed) send({ t: "claimed" });
           return tell(r.claimed ? `领到了 ${r.amount} ${r.unit}。` : r.reply || "已经交上去了。");
         }
@@ -393,15 +424,11 @@
           setTimeout(again, Math.max(1, r.seconds ?? wait) * 1000);
           return tell("过一会儿自动再领…");
         }
-        if (r.reason === "already_claimed") {
-          localStorage.removeItem(playedKey());
-          return tell("你已经领取过了。");
-        }
-        if (r.reason === "login") return tell("登录以后才能领取。", ["领取", again]);
-        if (r.reason === "denied") return tell("要允许翻牌配对替你提交，才能领取。", ["领取", again]);
-        if (r.reason === "human_check") return tell("要先完成人机验证，才能领取。", ["领取", again]);
-        if (r.reason === "ended") return tell("红包已经结束了，没能领取。");
-        tell(r.message || "没有领取成功。", ["再领一次", again]);
+        if (r.reason === "already_claimed") return tell("已经到账了。");
+        if (r.reason === "ended") return tell("红包结束了，会自动结算给你。");
+        if (r.reason === "paused") return tell(r.message || "红包暂停领取了，恢复以后再领。", ["领取", again]);
+        // 没允许、没登录、没通过人机验证：不点也会到账，服务会推送，结束时也会一起结算
+        tell("还没领到，点“领取”再试。不点也行，过一会儿会自动到账。", ["领取", again]);
       }
 
       void boot();

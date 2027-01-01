@@ -1,22 +1,61 @@
 {
-  "$schema": "../../simulate.schema.json",
+  "$schema": "../../simulate.hooks.schema.json",
   "hongbao": {
     "title": "翻牌配对",
-    "total": 1000
+    "total": 1000,
+    "openedAt": "2026-10-24T03:00:00.000Z"
   },
   "params": {
     "level": "normal",
     "rounds": 3,
     "prize": 30
   },
-  "submissions": [
+  "steps": [
     {
-      "who": "小李",
-      "input": "v1.1792810800000.10001.60.k1.2jCwFMnMlqC9EKbBobFnz9XMHARglGWYcgUMP3eJy0k8HchEl9Kg1496xU6hbiBKs_pym5kcIzPJYLs5ZJL_gg"
+      "hook": "onUserJoin",
+      "who": "小明"
+    },
+    {
+      "hook": "onUserJoin",
+      "who": "小红"
+    },
+    {
+      "hook": "onUserJoin",
+      "who": "小李"
     },
     {
       "who": "小明",
-      "input": "我配完了"
+      "input": "v1.1792810800000.10001.60.k1.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A"
+    },
+    {
+      "hook": "onBackendUserEvent",
+      "who": "小红",
+      "input": "v1.1792810800000.10002.30.k1.z6eCIysQzx5Nx66GPx5y3AULMRMHZyAKKWqfxwNjAiHfoqAnBL8e1lT-3jPGeRYmkZQylmKqAw864jEPa6I1rQ"
+    },
+    {
+      "hook": "onHongbaoEnd",
+      "fetch": [
+        {
+          "url": "https://game.example.com/api/result",
+          "error": "timeout"
+        }
+      ]
+    },
+    {
+      "hook": "onHongbaoEnd",
+      "fetch": [
+        {
+          "url": "https://game.example.com/api/result",
+          "json": {
+            "done": true,
+            "totals": {
+              "10001": 60,
+              "10002": 30,
+              "10003": 90
+            }
+          }
+        }
+      ]
     }
   ]
 }

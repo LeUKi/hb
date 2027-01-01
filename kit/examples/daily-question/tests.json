@@ -1,15 +1,9 @@
 {
-  "$schema": "../../tests.schema.json",
+  "$schema": "../../tests.hooks.schema.json",
   "params": {
     "questions": [
-      {
-        "question": "一年有几个季度？",
-        "answer": "4"
-      },
-      {
-        "question": "一周有几天？",
-        "answer": "7"
-      }
+      { "question": "一年有几个季度？", "answer": "4" },
+      { "question": "一周有几天？", "answer": "7" }
     ],
     "perDay": 2,
     "tries": 3
@@ -17,108 +11,87 @@
   "tests": [
     {
       "name": "开放当天答对第一题",
+      "hongbao": { "openedAt": "2026-10-24T09:00:00+08:00" },
+      "who": "小明",
       "input": "4",
-      "hongbao": {
-        "openedAt": "2026-10-24T09:00:00+08:00"
-      },
-      "expect": {
-        "message": "答对了！",
-        "settled": 2500
-      }
+      "expect": { "player": { "message": "答对了！", "settled": 2500 } }
     },
     {
-      "name": "答错时告诉他今天的题",
+      "name": "答错时回复里写着今天的题",
+      "hongbao": { "openedAt": "2026-10-24T09:00:00+08:00" },
+      "who": "小明",
       "input": "5",
-      "hongbao": {
-        "openedAt": "2026-10-24T09:00:00+08:00"
-      },
       "expect": {
-        "message": "不对。今天的题：一年有几个季度？",
-        "settled": null
+        "player": {
+          "message": "不对。今天的题：一年有几个季度？",
+          "settled": null
+        }
       }
     },
     {
       "name": "第二天是第二题",
-      "input": "7",
       "now": "2026-10-25T08:00:00+08:00",
       "hongbao": {
         "openedAt": "2026-10-24T23:00:00+08:00",
         "endsAt": "2026-10-31T23:00:00+08:00"
       },
-      "expect": {
-        "settled": 2500
-      }
+      "who": "小明",
+      "input": "7",
+      "expect": { "player": { "settled": 2500 } }
     },
     {
       "name": "今天的名额发完了",
-      "input": "4",
-      "hongbao": {
-        "openedAt": "2026-10-24T09:00:00+08:00"
-      },
+      "hongbao": { "openedAt": "2026-10-24T09:00:00+08:00" },
       "claims": [
         {
-          "user": {
-            "id": 20001,
-            "username": "小王"
-          },
+          "user": { "id": 20001, "username": "小王" },
           "amount": 1000,
           "input": "4",
           "at": "2026-10-24T10:00:00+08:00"
         },
         {
-          "user": {
-            "id": 20002,
-            "username": "小李"
-          },
+          "user": { "id": 20002, "username": "小李" },
           "amount": 1000,
           "input": "4",
           "at": "2026-10-24T11:00:00+08:00"
         }
       ],
+      "who": "小明",
+      "input": "4",
       "expect": {
-        "message": "今天的 2 份发完了，明天再来",
-        "settled": null
+        "player": { "message": "今天的 2 份发完了，明天再来", "settled": null }
       }
     },
     {
       "name": "题出完了",
-      "input": "7",
       "now": "2026-10-27T12:00:00+08:00",
       "hongbao": {
         "openedAt": "2026-10-24T09:00:00+08:00",
         "endsAt": "2026-10-31T09:00:00+08:00"
       },
-      "expect": {
-        "message": "题都出完了",
-        "settled": null
-      }
+      "who": "小明",
+      "input": "7",
+      "expect": { "player": { "message": "题都出完了", "settled": null } }
     },
     {
       "name": "答满了",
+      "hongbao": { "openedAt": "2026-10-24T09:00:00+08:00" },
+      "players": { "小明": { "attempts": 3 } },
+      "who": "小明",
       "input": "4",
-      "user": {
-        "attempts": 3
-      },
-      "hongbao": {
-        "openedAt": "2026-10-24T09:00:00+08:00"
-      },
-      "expect": {
-        "messageIncludes": "不能再答",
-        "settled": null
-      }
+      "expect": { "player": { "messageIncludes": "不能再答", "settled": null } }
     },
     {
       "name": "答满了就结算，没领到",
+      "hongbao": { "openedAt": "2026-10-24T09:00:00+08:00" },
+      "players": { "小明": { "attempts": 2 } },
+      "who": "小明",
       "input": "5",
-      "user": {
-        "attempts": 2
-      },
-      "hongbao": {
-        "openedAt": "2026-10-24T09:00:00+08:00"
-      },
       "expect": {
-        "settled": 0,
-        "message": "不对。今天的题：一年有几个季度？"
+        "player": {
+          "settled": 0,
+          "message": "不对。今天的题：一年有几个季度？"
+        }
       }
     }
   ]

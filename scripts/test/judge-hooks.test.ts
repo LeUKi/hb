@@ -1731,7 +1731,7 @@ export function onUserSubmit({ player }) {
   }, 40_000);
 });
 
-// AGENTS.md “事件处理函数”: what an AI copies from it runs as it stands.
+// AGENTS.md “两份能直接改的模板”: what an AI copies from it runs as it stands.
 describe("the kit's own words on hooks", () => {
   const agents = readFileSync(join(kitDir, "AGENTS.md"), "utf8");
   /** The code block after a `<!-- … -->` of the section. */

@@ -8,6 +8,10 @@
  * 待结算和结算（add、settle、player、others）见 docs/multi-prize-design.md 第 3 节，
  * 定时更新、微通知和结束前保密（wake、notices、sealed）见 docs/judge-wake-design.md。
  *
+ * 新的判定器用事件处理函数写（onUserJoin、onUserSubmit、onHongbaoEnd 这些），类型从
+ * 下面的“新写法：事件处理函数”开始，见 docs/judge-hooks-design.md。Submission、Verdict、
+ * Judge、Setup、Wake 是以前的写法 judge()、setup()、wake()，只用来维护已经有的判定器。
+ *
  * 一句话规则：每个人在一个红包里最后只结算一次。每次判定，判定器说给他加或减多少；
  * 判定器说“结算”，或者红包结束，他那时的待结算一次发给他。没有份数，只有总奖池。
  */
@@ -20,7 +24,7 @@ export type Json =
   | Json[]
   | { [key: string]: Json };
 
-/** judge() 收到的第一个参数：这一次提交。 */
+/** 以前的写法：judge() 收到的第一个参数，这一次提交。 */
 export interface Submission {
   /** 领的人输入的：已去掉首尾空白，1–200 个字 */
   input: string;
@@ -263,7 +267,7 @@ export type Judge = (
   tools: Tools,
 ) => Verdict | Promise<Verdict>;
 
-/** 参数的值：submission.params 里每个 key 一个。 */
+/** 参数的值：params 里每个 key 一个。 */
 export type ParamValue =
   | string
   | number
@@ -275,7 +279,7 @@ export type Params = Record<string, ParamValue>;
 
 /** 每个参数都能写的。 */
 interface ParamBase {
-  /** 字母、数字和下划线，最多 32 个字；代码里用 submission.params[key] 取 */
+  /** 字母、数字和下划线，最多 32 个字；代码里用 params[key] 取 */
   key: string;
   /** 表单上的名字，最多 20 个字 */
   label: string;
@@ -477,13 +481,14 @@ export interface Meta {
    * 写 true：用它发的🐟额红包开放以后能加注，总奖池会在中途变大
    * （docs/raise-design.md 第 10 节）。写之前确认代码每次都按这次拿到的
    * hongbao.total、hongbao.unclaimed 算，没有把开放时的总奖池存下来当成一直
-   * 不变；加没加过注，不能影响一个人能不能领、领多少。不写就不能加注。
+   * 不变；加没加过注，不能影响一个人能不能领、领多少。不写就不能加注；写了 onHongbaoRaise 的，不写也能加注。
    */
   raise?: true;
   /**
    * 结束前保密，写 true：红包结束以前，红包站不给红包作者看大家提交了什么（只看得到谁、什么
    * 时候），所以作者自己也能参加。开放以后不变，所有人都看得到这一句。这时 page
-   * 必须是写死的网址，不能联网（network），也不能提前结束红包（有别人玩过以后）。
+   * 必须是写死的网址，不能联网（network），不能有后端推送（backend），也不能提前
+   * 结束红包（有别人玩过以后）。
    */
   sealed?: true;
   /**
@@ -516,8 +521,9 @@ export interface ParamProblem {
 }
 
 /**
- * check()、explain()、setup() 拿到的红包。填参数时 openedAt 是选好的开放时间，没选
- * 就是现在；setup() 拿到的是真正开放的时间。
+ * 以前的写法里 check()、explain()、setup() 拿到的红包。填参数时 openedAt 是选好的开放
+ * 时间，没选就是现在；setup() 拿到的是真正开放的时间。用事件处理函数写的拿到 HookOpening，
+ * 没有 count 和 minEach。
  */
 export type OpeningHongbao = Pick<
   Submission["hongbao"],
@@ -539,7 +545,7 @@ export type OpeningHongbao = Pick<
  */
 export type Check = (
   params: Params,
-  hongbao: OpeningHongbao,
+  hongbao: HookOpening,
 ) => ParamProblem[] | Promise<ParamProblem[]>;
 
 /**
@@ -551,7 +557,7 @@ export type Check = (
  */
 export type Explain = (
   params: Params,
-  hongbao: OpeningHongbao,
+  hongbao: HookOpening,
 ) => Explanation | Promise<Explanation>;
 
 /** explain() 返回的。 */
@@ -860,7 +866,10 @@ export interface PlayerAnswer {
     /** 最多 200 个字，私信里发的 */
     message: string;
   }[];
-  /** 一条动态，最多 100 个字，网站在前面写上这个人的名字；提交时只有本人能写 */
+  /**
+   * 一条动态，最多 100 个字，网站在前面写上这个人的名字。参加和提交时只有本人能写；
+   * 别的函数一次最多 10 条，多了算出错
+   */
   announce?: string;
 }
 
@@ -882,7 +891,7 @@ export interface HookAnswer {
   end?: boolean;
 }
 
-/** onUserJoin 还能这样返回：不让参加，message 是原因，不算出错。 */
+/** onUserJoin 还能这样返回：不让参加，refuse 写原因，不算出错。 */
 export type JoinAnswer = HookAnswer | { refuse: string };
 /** onHongbaoEnd 还能这样返回：过 5–60 秒再执行一次，这次什么都不写入。 */
 export type EndAnswer =
@@ -973,7 +982,7 @@ export type FetchAnswer =
   | {
       url: string;
       method?: "GET" | "POST";
-      /** 这个请求失败：超时、连不上、返回超过 64 KB */
+      /** 这个请求失败：超时、连不上、返回太大（超过 256 KB，以前的写法是 64 KB） */
       error: "timeout" | "unreachable" | "too-big";
     };
 
@@ -1353,7 +1362,7 @@ export interface HookTestPerson extends TestPart {
 
 /** 一步的期望，写了才比。 */
 export interface HookTestExpect {
-  /** 提交的人 */
+  /** 参加或提交的人；到了时间、加注、结束、onBackendEvent 这几步没有，只写 people */
   player?: HookTestPerson;
   /** 别的人，按名字 */
   people?: { [name: string]: HookTestPerson };
@@ -1365,7 +1374,7 @@ export interface HookTestExpect {
   timer?: TestTime | null;
   notices?: number;
   reveal?: Record<string, number>;
-  /** 这一步以后红包结束了没有 */
+  /** 这一步以后红包结束了没有；onHongbaoEnd 那一步不写 timer、notices、end */
   end?: boolean;
   /** onUserJoin 不让参加的原因，单独写 */
   refuse?: string;
@@ -1381,7 +1390,7 @@ export interface RecordedFetch {
   status?: number;
   contentType?: string;
   response?: string;
-  /** 失败：超时、连不上、返回超过 64 KB */
+  /** 失败：超时、连不上、返回太大（超过 256 KB，以前的写法是 64 KB） */
   error?: "timeout" | "unreachable" | "too-big";
   ms: number;
 }

@@ -1,41 +1,47 @@
 {
-  "$schema": "./tests.schema.json",
+  "$schema": "./tests.hooks.schema.json",
   "tests": [
     {
       "name": "第一个猜中",
+      "who": "小明",
       "input": "flag{n0t_s0_s1mpl3}",
-      "expect": { "settled": 2000, "message": "第 1 个猜中！" }
+      "expect": { "player": { "settled": 2000, "message": "第 1 个猜中！" } }
     },
     {
       "name": "猜错，还能猜 2 次",
+      "who": "小明",
       "input": "flag{guess}",
       "expect": {
-        "pending": 0,
-        "settled": null,
-        "message": "不对，还能猜 2 次"
+        "player": {
+          "pending": 0,
+          "settled": null,
+          "message": "不对，还能猜 2 次"
+        }
       }
     },
     {
       "name": "第三次也猜错，结算了，没领到",
+      "players": { "小明": { "attempts": 2 } },
+      "who": "小明",
       "input": "flag{guess}",
-      "user": { "attempts": 2 },
-      "expect": { "settled": 0, "message": "不对，次数用完了" }
+      "expect": { "player": { "settled": 0, "message": "不对，次数用完了" } }
     },
     {
       "name": "猜满 3 次以后猜中也不发",
+      "players": { "小明": { "attempts": 3 } },
+      "who": "小明",
       "input": "flag{n0t_s0_s1mpl3}",
-      "user": { "attempts": 3 },
-      "expect": { "settled": null, "messageIncludes": "不能再猜" }
+      "expect": { "player": { "settled": null, "messageIncludes": "不能再猜" } }
     },
     {
       "name": "第 4 个猜中，拼手气",
-      "input": "flag{n0t_s0_s1mpl3}",
       "claims": 3,
-      "expect": { "settled": 2384, "message": "猜中了，拼手气" }
+      "who": "小明",
+      "input": "flag{n0t_s0_s1mpl3}",
+      "expect": { "player": { "settled": 2037, "message": "猜中了，拼手气" } }
     },
     {
       "name": "奖池只剩一点：加满就结束",
-      "input": "flag{n0t_s0_s1mpl3}",
       "hongbao": { "total": 5000 },
       "claims": [
         {
@@ -51,7 +57,9 @@
           "at": "2026-10-24T11:40:00+08:00"
         }
       ],
-      "expect": { "add": 2000, "settled": 1000, "end": true }
+      "who": "小明",
+      "input": "flag{n0t_s0_s1mpl3}",
+      "expect": { "player": { "add": 2000, "settled": 1000 }, "end": true }
     },
     {
       "name": "几个人依次猜",
@@ -59,33 +67,45 @@
         {
           "who": "小明",
           "input": "flag{guess}",
-          "expect": { "settled": null, "message": "不对，还能猜 2 次" }
+          "expect": {
+            "player": { "settled": null, "message": "不对，还能猜 2 次" }
+          }
         },
         {
           "who": "小明",
           "input": "flag{n0t_s0_s1mpl3}",
-          "expect": { "settled": 2000, "message": "第 1 个猜中！" }
+          "expect": {
+            "player": { "settled": 2000, "message": "第 1 个猜中！" }
+          }
         },
         {
           "who": "小红",
           "input": "flag{n0t_s0_s1mpl3}",
           "level": 1,
-          "expect": { "settled": 2000, "message": "第 2 个猜中！" }
+          "expect": {
+            "player": { "settled": 2000, "message": "第 2 个猜中！" }
+          }
         },
         {
           "who": "小刚",
           "input": "flag{1}",
-          "expect": { "settled": null, "message": "不对，还能猜 2 次" }
+          "expect": {
+            "player": { "settled": null, "message": "不对，还能猜 2 次" }
+          }
         },
         {
           "who": "小刚",
           "input": "flag{2}",
-          "expect": { "settled": null, "message": "不对，还能猜 1 次" }
+          "expect": {
+            "player": { "settled": null, "message": "不对，还能猜 1 次" }
+          }
         },
         {
           "who": "小刚",
           "input": "flag{3}",
-          "expect": { "settled": 0, "message": "不对，次数用完了" }
+          "expect": {
+            "player": { "settled": 0, "message": "不对，次数用完了" }
+          }
         }
       ]
     }

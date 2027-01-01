@@ -1,4 +1,4 @@
-// 认人（开发包 AGENTS.md「后端认人和读红包」）：
+// 认人（开发包 AGENTS.md 的“后端认人和读红包”）：
 // - 网页连上来，服务先发一个一次性的 nonce；网页拿它调 hb.identity({ nonce })，把令牌发回来。
 // - 服务用红包站的公钥（JWKS，按 kid 找）验 ES256 签名，核对 iss、aud（网页的来源）、没过期（留 30 秒）、
 //   judge 是自己的判定器、nonce 是这条连接拿到的那个；用过就作废。
@@ -16,6 +16,8 @@ export interface PageClaims {
   sender: string;
   judge?: string;
   judgeVersion?: number;
+  /** 参加了没有：判定器写了 onUserJoin 的红包才有 */
+  joined?: boolean;
   nonce?: string;
   iat: number;
   exp: number;
@@ -25,8 +27,8 @@ export interface PageClaims {
 export interface AuthOptions {
   /** 红包站，比如 https://hb.lafi.sh；本地是模拟器 http://127.0.0.1:8730 */
   site: string;
-  /** 网页的来源，比如 https://game.example.com */
-  page: string;
+  /** 网页的来源，比如 https://game.example.com；本机有两个（server.ts） */
+  pages: string[];
   /** 自己的判定器编号；本地是 test */
   judge: string;
   fetch?: typeof fetch;
@@ -132,7 +134,7 @@ export class Auth {
     const now = this.now() / 1000;
     if (claims.iss !== this.opts.site) return { why: "iss" };
     const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-    if (!aud.includes(this.opts.page)) return { why: "aud" };
+    if (!aud.some((a) => this.opts.pages.includes(a))) return { why: "aud" };
     if (typeof claims.exp !== "number" || claims.exp + 30 < now)
       return { why: "过期" };
     if (typeof claims.iat === "number" && claims.iat - 30 > now)

@@ -1,5 +1,5 @@
 {
-  "$schema": "../../tests.schema.json",
+  "$schema": "../../tests.hooks.schema.json",
   "params": {
     "level": "normal",
     "rounds": 3,
@@ -7,25 +7,63 @@
   },
   "tests": [
     {
-      "name": "凭证对得上：领取 0.60",
-      "input": "v1.1792810800000.10000.60.k1.MO-9PzA8Nh6tog0YHQJMkySWK1hRzflelAUWYB6N6WjIenSB7CLyo5CRwo0Q2u7GHzHNv-qCxkmq8ko8gqlqGw",
+      "name": "先参加，玩完网页交凭证：当场结算 0.60",
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {
+            "player": {
+              "message": "参加了，玩完自动领取"
+            }
+          }
+        },
+        {
+          "who": "小明",
+          "input": "v1.1792810800000.10001.60.k1.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A",
+          "expect": {
+            "player": {
+              "settled": 60,
+              "message": "领取 0.60 LDC",
+              "announce": "领走了 0.60 LDC"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "关了网页没领：服务推送同一张凭证，一样结算",
+      "players": {
+        "小明": {}
+      },
+      "hook": "onBackendUserEvent",
+      "who": "小明",
+      "input": "v1.1792810800000.10001.60.k1.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A",
       "expect": {
-        "add": 60,
-        "settle": true,
-        "settled": 60,
-        "message": "领取 0.60 LDC"
+        "player": {
+          "settled": 60,
+          "message": "领取 0.60 LDC"
+        }
       }
     },
     {
       "name": "超过每人最多（每局奖励 × 局数）：不记",
       "params": {
-        "rounds": 1
+        "level": "normal",
+        "rounds": 1,
+        "prize": 30
       },
-      "input": "v1.1792810800000.10000.60.k1.MO-9PzA8Nh6tog0YHQJMkySWK1hRzflelAUWYB6N6WjIenSB7CLyo5CRwo0Q2u7GHzHNv-qCxkmq8ko8gqlqGw",
+      "players": {
+        "小明": {}
+      },
+      "who": "小明",
+      "input": "v1.1792810800000.10001.60.k1.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A",
       "expect": {
-        "add": 0,
-        "settled": null,
-        "message": "凭证上的金额超过了每人最多，没有记上"
+        "player": {
+          "add": 0,
+          "settled": null,
+          "message": "凭证上的金额超过了每人最多，没有记上"
+        }
       }
     },
     {
@@ -33,58 +71,102 @@
       "hongbao": {
         "total": 100
       },
+      "players": {
+        "小明": {}
+      },
       "claims": [
         {
           "user": {
             "id": 20001,
-            "username": "小明"
+            "username": "小王"
           },
           "amount": 70,
           "input": "v1.占位",
           "at": "2026-10-24T11:30:00+08:00"
         }
       ],
-      "input": "v1.1792810800000.10000.60.k1.MO-9PzA8Nh6tog0YHQJMkySWK1hRzflelAUWYB6N6WjIenSB7CLyo5CRwo0Q2u7GHzHNv-qCxkmq8ko8gqlqGw",
+      "who": "小明",
+      "input": "v1.1792810800000.10001.60.k1.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A",
       "expect": {
-        "add": 30,
-        "settle": true,
-        "message": "领取 0.30 LDC（奖池只剩这么多）"
+        "player": {
+          "settled": 30,
+          "message": "领取 0.30 LDC（奖池只剩这么多）"
+        }
       }
     },
     {
       "name": "别人的凭证",
-      "input": "v1.1792810800000.10001.60.k1.e-EKdi1siliRPDRrbzamQIdNKrkNDjla773_TZ5QUzgacNthyQTKsKV2PqzermJaaxvcuYSLaGf7-fUyzbXKpw",
+      "players": {
+        "小明": {}
+      },
+      "who": "小明",
+      "input": "v1.1792810800000.10002.60.k1.4kyMtH30k8sdK3DOcC98cv7AaVRSicJKjLakvAN_68JwcrvDnSlvOVMZReIM9QHpboxidph0iKNUVPjbagN94g",
       "expect": {
-        "add": 0,
-        "settled": null,
-        "message": "这张凭证不是你的"
+        "player": {
+          "add": 0,
+          "settled": null,
+          "message": "这张凭证不是你的"
+        }
       }
     },
     {
       "name": "别的红包的凭证",
-      "input": "v1.1792807200000.10000.60.k1.n1FCXhFkvpgKtaTP-Q2khPnPaYuY9_5LeDZ0aiYvtrLkCiJaxYepSCuRPCJrEolIzcCZx4o2N2VULPMLOvVYWg",
+      "players": {
+        "小明": {}
+      },
+      "who": "小明",
+      "input": "v1.1792807200000.10001.60.k1.-adxWmo3YotXjg_OL8QGnvjwoyutmKa-uT9iutCp6z0VqCzN395iZVmnG6hx0PaXh4gAsYd_6ZCPAxtSx6HrVA",
       "expect": {
-        "add": 0,
-        "settled": null,
-        "message": "这张凭证不是这个红包的"
+        "player": {
+          "add": 0,
+          "settled": null,
+          "message": "这张凭证不是这个红包的"
+        }
       }
     },
     {
       "name": "改过金额：签名对不上",
-      "input": "v1.1792810800000.10000.90.k1.MO-9PzA8Nh6tog0YHQJMkySWK1hRzflelAUWYB6N6WjIenSB7CLyo5CRwo0Q2u7GHzHNv-qCxkmq8ko8gqlqGw",
+      "players": {
+        "小明": {}
+      },
+      "who": "小明",
+      "input": "v1.1792810800000.10001.90.k1.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A",
       "expect": {
-        "add": 0,
-        "settled": null,
-        "message": "凭证核对不上，请回到网页重新领取"
+        "player": {
+          "add": 0,
+          "settled": null,
+          "message": "凭证核对不上，请回到网页重新领取"
+        }
       }
     },
     {
       "name": "不认识的钥匙",
-      "input": "v1.1792810800000.10000.60.zz9.MO-9PzA8Nh6tog0YHQJMkySWK1hRzflelAUWYB6N6WjIenSB7CLyo5CRwo0Q2u7GHzHNv-qCxkmq8ko8gqlqGw",
+      "players": {
+        "小明": {}
+      },
+      "who": "小明",
+      "input": "v1.1792810800000.10001.60.zz9.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A",
       "expect": {
-        "add": 0,
-        "settled": null,
-        "message": "这张凭证的钥匙已经停用，请回到网页重新领取"
+        "player": {
+          "add": 0,
+          "settled": null,
+          "message": "这张凭证的钥匙已经停用，请回到网页重新领取"
+        }
+      }
+    },
+    {
+      "name": "不是凭证（手打）",
+      "players": {
+        "小明": {}
+      },
+      "who": "小明",
+      "input": "我配完了",
+      "expect": {
+        "player": {
+          "add": 0,
+          "settled": null,
+          "message": "请在翻牌配对的网页里玩，玩完会自动领取"
+        }
       }
     },
     {
@@ -97,22 +179,212 @@
           "step": "1"
         }
       },
-      "input": "v1.1792810800000.10000.60.k1.MO-9PzA8Nh6tog0YHQJMkySWK1hRzflelAUWYB6N6WjIenSB7CLyo5CRwo0Q2u7GHzHNv-qCxkmq8ko8gqlqGw",
+      "players": {
+        "小明": {}
+      },
+      "who": "小明",
+      "input": "v1.1792810800000.10001.60.k1.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A",
       "expect": {
-        "add": 60,
-        "settle": true,
-        "settled": 60,
-        "message": "领取 60 星星"
+        "player": {
+          "settled": 60,
+          "message": "领取 60 星星"
+        }
       }
     },
     {
-      "name": "不是凭证（手打）",
-      "input": "我配完了",
+      "name": "红包结束：没领的按服务说的结算，领过的不再算，没玩过的没有",
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小李",
+          "expect": {}
+        },
+        {
+          "who": "小明",
+          "input": "v1.1792810800000.10001.60.k1.C_TFn26ZLA1pCgsXV2ulMFtU3bBfg6pYEK8Cyz-FC4eCb_hH-p3-oJNZt1rIEAJi2V66nvwefqOGBnZfY-XT6A",
+          "expect": {
+            "player": {
+              "settled": 60
+            }
+          }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://game.example.com/api/result",
+              "json": {
+                "done": true,
+                "totals": {
+                  "10001": 60,
+                  "10002": 30
+                }
+              }
+            }
+          ],
+          "expect": {
+            "people": {
+              "小红": {
+                "settled": 30,
+                "message": "红包结束了，没领的 0.30 LDC 结算给你"
+              },
+              "小李": {
+                "settled": 0,
+                "message": "红包结束了，没有要结算的奖励"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "结束时服务说的数不对：每人不超过上限，奖池不够时先参加的先拿",
+      "hongbao": {
+        "total": 100
+      },
+      "players": {
+        "小明": {},
+        "小红": {},
+        "小李": {}
+      },
+      "hook": "onHongbaoEnd",
+      "fetch": [
+        {
+          "url": "https://game.example.com/api/result",
+          "json": {
+            "done": true,
+            "totals": {
+              "10001": 9999,
+              "10002": 60,
+              "10003": "60"
+            }
+          }
+        }
+      ],
       "expect": {
-        "add": 0,
-        "settled": null,
-        "message": "请在翻牌配对的网页里玩，玩完网页会替你领取"
+        "people": {
+          "小明": {
+            "settled": 90
+          },
+          "小红": {
+            "settled": 10
+          },
+          "小李": {
+            "settled": 0
+          }
+        }
       }
+    },
+    {
+      "name": "结束时服务超时、出错：30 秒后再问，问到了就结算",
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://game.example.com/api/result",
+              "error": "timeout"
+            }
+          ],
+          "expect": {
+            "retryAfter": 30
+          }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://game.example.com/api/result",
+              "status": 500
+            }
+          ],
+          "expect": {
+            "retryAfter": 30
+          }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://game.example.com/api/result",
+              "json": {
+                "done": true,
+                "totals": {
+                  "10001": 90
+                }
+              }
+            }
+          ],
+          "expect": {
+            "people": {
+              "小明": {
+                "settled": 90
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "问了 3 分钟都连不上：不发，给每个人写一句原因",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://game.example.com/api/result",
+              "error": "unreachable"
+            }
+          ],
+          "expect": {
+            "retryAfter": 30
+          }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "at": "2026-10-24T14:03:30+08:00",
+          "fetch": [
+            {
+              "url": "https://game.example.com/api/result",
+              "error": "unreachable"
+            }
+          ],
+          "expect": {
+            "people": {
+              "小明": {
+                "settled": 0,
+                "message": "红包结束了，但一直连不上游戏，没领的奖励没能结算"
+              }
+            },
+            "view": {
+              "summary": "红包结束时连不上游戏，没领的奖励没能结算"
+            }
+          }
+        }
+      ]
     }
   ]
 }

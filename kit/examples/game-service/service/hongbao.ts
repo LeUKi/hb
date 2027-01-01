@@ -1,6 +1,6 @@
-// 红包信息（开发包 AGENTS.md「红包信息」）：GET <站>/api/hongbao/<编号>。
+// 红包信息（开发包 AGENTS.md 的“后端认人和读红包”）：GET <站>/api/hongbao/<编号>。
 // 参数开放后不变；status、paused 30 秒读一次。读不到先用上次的，从没读到过就拒绝这一次。
-// 再把发红包的人填的参数换成一局的设置：读到不认识的值按默认，不信网页交来的。
+// 再把红包作者填的参数换成一局的设置：读到不认识的值按默认，不信网页交来的。
 import { LEVELS, type Level } from "./game";
 
 export interface HongbaoInfo {
@@ -66,7 +66,7 @@ const int = (v: unknown, min: number, max: number, dflt: number) =>
     ? (v as number)
     : dflt;
 
-/** 发红包的人填的参数 → 一局的设置。判定器的 check 已经挡过不合理的，这里只防读到奇怪的值 */
+/** 把红包作者填的参数换成一局的设置。判定器的 check 已经挡过不合理的，这里只防读到奇怪的值 */
 export function settingsOf(info: HongbaoInfo): Settings {
   const p = info.params ?? {};
   const pool = Math.max(1, info.units?.pool ?? 1);

@@ -1,5 +1,5 @@
 {
-  "$schema": "../../tests.schema.json",
+  "$schema": "../../tests.hooks.schema.json",
   "params": {
     "answer": "Hello World",
     "first": 2,
@@ -9,53 +9,38 @@
   "tests": [
     {
       "name": "第一个答对，大小写不算",
+      "who": "小明",
       "input": "hello world",
-      "expect": {
-        "message": "第 1 个答对！",
-        "settled": 2000
-      }
+      "expect": { "player": { "message": "第 1 个答对！", "settled": 2000 } }
     },
     {
       "name": "答错，还能答 2 次",
+      "who": "小明",
       "input": "hi",
       "expect": {
-        "message": "不对，还能答 2 次",
-        "settled": null
+        "player": { "message": "不对，还能答 2 次", "settled": null }
       }
     },
     {
       "name": "前两个以后拼手气",
-      "input": "Hello World",
       "claims": 2,
-      "expect": {
-        "message": "答对了，拼手气"
-      }
+      "who": "小明",
+      "input": "Hello World",
+      "expect": { "player": { "message": "答对了，拼手气" } }
     },
     {
       "name": "答满了",
+      "players": { "小明": { "attempts": 3 } },
+      "who": "小明",
       "input": "Hello World",
-      "user": {
-        "attempts": 3
-      },
-      "expect": {
-        "messageIncludes": "不能再答",
-        "settled": null
-      }
+      "expect": { "player": { "messageIncludes": "不能再答", "settled": null } }
     },
     {
       "name": "三方积分红包：第一个答对拿 2000 星星",
+      "hongbao": { "points": { "name": "星星", "unit": "星星", "step": "1" } },
+      "who": "小明",
       "input": "hello world",
-      "hongbao": {
-        "points": {
-          "name": "星星",
-          "unit": "星星",
-          "step": "1"
-        }
-      },
-      "expect": {
-        "message": "第 1 个答对！",
-        "settled": 2000
-      }
+      "expect": { "player": { "message": "第 1 个答对！", "settled": 2000 } }
     }
   ]
 }

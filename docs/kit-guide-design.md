@@ -111,3 +111,12 @@ Agent 读这些东西的方式：Skill 的一句描述一直在它眼前，用�
 - 选做法的表只有一份：Skill 里两行标记之间，`AGENTS.md` 照抄（测试核对），`/help/start` 和 `/help/code` 的给 AI 的说明构建时引用。“接着读”写的节名，测试核对都在 `AGENTS.md` 里。
 - `/help/code`、`/help/page` 作为参考保留，不合并：附带网页也能单独用在普通红包上，把已有网站嵌进来（Cookie、登录）也和判定器无关。
 - SDK 的完整说明只在 `AGENTS.md` 的“SDK”和 `page/hb.d.ts`；`/help/page` 只列每个方法做什么，链过去。测试核对 `hb.d.ts` 的每个方法 `AGENTS.md` 都写了。
+
+## 9 从玩法开始，新写法当默认（2027-01-01）
+
+用户：“如果用户想开发一个新玩法，是不是应该从新能力开始设计？从玩法到判定器、红包生命周期开始？”“开发文档、skill 也要同步完善吧？”第 3、4 节写的是当时的样子，现在以文件为准。
+
+- Skill 里除了要点，还有五张表，每张两行标记之间一份：先想玩法、红包的一生、两个真的玩法、按需要挑能力、选做法。`AGENTS.md` 照抄（`scripts/test/judge-manual.test.ts` 核对前四张，`judge-kit.test.ts` 核对要点和选做法），`/help/start` 和两段给 AI 的提示词由 `apps/web/src/lib/kit-guide.ts` 构建时引用。改一处就三处一起改。
+- 三处的次序一样：先想玩法 → 红包的一生 → 按需要挑能力 → 选做法 → 写判定器 → 测试 → 开一个小红包试。
+- 事件处理函数是默认的写法，模板和例子都换了。`judge()` 只在 `AGENTS.md` 最后一章、`/help/code` 的 `old` 一节和 `examples/minority` 里，给维护老判定器的人看。
+- `AGENTS.md` 里标了 `<!-- 例子：… -->` 的代码，测试照网站部署的规则真跑一遍；`/help/code` 上的例子（`components/help/code-examples.ts`）和它一样，或者自己带测试。

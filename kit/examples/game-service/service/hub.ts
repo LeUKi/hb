@@ -1,6 +1,7 @@
 // 红包里的游戏：一个人在一个红包里玩几局（断线、刷新、换设备回来接着玩），
-// 预算按红包信息的 units.pool 管（先到先得，分完大家停下），截止前 2 分钟收尾，结束时签凭证。
-// 做法见开发包 AGENTS.md「中大型游戏：游戏放在自己的服务上」和「做游戏的经验」。
+// 预算按红包信息的 units.pool 管（先到先得，分完大家停下），截止前 2 分钟收尾，玩完了签凭证。
+// 没领的由 payout.ts 推送，红包结束时判定器再来问一次（result）。
+// 做法见开发包 AGENTS.md 的“中大型游戏：游戏放在自己的服务上”和“做游戏的经验”。
 import type { PageClaims } from "./auth";
 import type { Db, RunRow } from "./db";
 import { type Deal, deal, flip, LEVELS, shown } from "./game";
@@ -11,6 +12,7 @@ import {
   inScope,
   settingsOf,
 } from "./hongbao";
+import type { Payouts } from "./payout";
 import type { Signer } from "./voucher";
 
 type Send = (msg: Record<string, unknown>) => void;
@@ -39,11 +41,12 @@ export class Hub {
       infos: HongbaoInfos;
       signer: Signer;
       judge: string;
+      payouts: Pick<Payouts, "run">;
       now?: () => number;
     },
   ) {
     this.now = o.now ?? Date.now;
-    // 每 5 秒看一遍连着人的红包：结束了、快截止了，还在玩的结束、签凭证
+    // 每 5 秒看一遍有人玩、有人没到账的红包：快截止了收尾，没领的替玩家交凭证
     this.sweeper = setInterval(() => void this.sweep(), 5000);
   }
 
@@ -64,13 +67,13 @@ export class Hub {
 
   /** 现在能不能开新局；不能就回原因 */
   private blocked(info: HongbaoInfo): Why | null {
-    if (info.status !== "active") return "ended";
+    if (info.status !== "active" || this.o.db.stopped(info.id)) return "ended";
     if (this.now() >= this.closesAt(info)) return "closing";
     if (this.left(info) <= 0) return "empty";
     return null;
   }
 
-  /** 网页认过人：读红包信息，挡掉不能玩的，告诉网页他的情况 */
+  /** 网页认过人：读红包信息，挡掉不能玩的，告诉网页这个人玩到哪儿了 */
   async hello(conn: Conn, claims: PageClaims) {
     const info = await this.o.infos.get(claims.hongbao);
     const deny = (why: string, retry = false) =>
@@ -82,6 +85,9 @@ export class Hub {
       return deny("这个红包没有用翻牌配对的判定器。");
     if (!inScope(info.scope, claims))
       return deny("你不在这个红包的领取范围内。");
+    // 没参加的人赢了也发不到：网页先调 hb.join()，再来认人
+    if (claims.joined === false && info.status === "active")
+      return deny("要先参加这个红包才能玩。");
     conn.who = { claims, key: `${info.id}:${claims.sub}` };
     this.track(info, conn);
     let row = this.o.db.run(info.id, claims.sub);
@@ -142,6 +148,8 @@ export class Hub {
         started_at: this.now(),
         ended_at: null,
         claimed_at: null,
+        tries: 0,
+        pushed_at: null,
       };
       this.o.db.put(row);
     }
@@ -172,7 +180,7 @@ export class Hub {
     });
   }
 
-  /** 这条连接是不是这个人正在玩的那个网页；是就给出他的红包和这一局 */
+  /** 这条连接是不是这个人正在玩的那个网页；是就给出这个红包和这一局 */
   private mine(conn: Conn) {
     const who = conn.who;
     if (!who || this.active.get(who.key) !== conn) return null;
@@ -227,8 +235,8 @@ export class Hub {
     this.sendState(conn, row, info);
   }
 
-  /** 结束这个人：签好凭证（没有奖励的不签），告诉他的网页 */
-  private async finish(stale: RunRow, info: HongbaoInfo, why: Why) {
+  /** 结束这个人：签好凭证（没有奖励的不签；红包结束了就不用签，判定器会来问），告诉网页 */
+  private async finish(stale: RunRow, info: HongbaoInfo | null, why: Why) {
     const row = this.o.db.run(stale.hongbao, stale.user_id) ?? stale;
     if (row.state === "over") return row;
     // 先记下结束了，再去签：签的时候进来的翻牌就不算了
@@ -236,7 +244,7 @@ export class Hub {
     row.reason = why;
     row.ended_at = this.now();
     this.o.db.put(row);
-    if (row.total > 0) {
+    if (row.total > 0 && info && why !== "ended") {
       row.voucher = await this.o.signer.sign({
         openedAt: Date.parse(info.openedAt ?? ""),
         id: row.user_id,
@@ -247,7 +255,7 @@ export class Hub {
     this.active
       .get(`${row.hongbao}:${row.user_id}`)
       ?.send({ t: "over", ...this.summary(row) });
-    this.spread(info.id); // 排行榜上从“在玩”变成“还没领”
+    this.spread(row.hongbao); // 排行榜上从“在玩”变成“还没领”
     return row;
   }
 
@@ -260,6 +268,19 @@ export class Hub {
   private async stopAll(info: HongbaoInfo, why: Why) {
     for (const row of this.o.db.playing(info.id))
       await this.finish(row, info, why);
+  }
+
+  /**
+   * 红包结束时判定器来问：每个人一共得了多少。问到的这一刻起停下，数不再变，再问还是同一份。
+   * 已经领过的也在里面：判定器只看还没结算的人，不会多发。排行榜上都写成“已领”。
+   */
+  async result(hongbao: string) {
+    this.o.db.stop(hongbao);
+    for (const row of this.o.db.playing(hongbao))
+      await this.finish(row, null, "ended");
+    this.o.db.markAllClaimed(hongbao, this.now());
+    this.spread(hongbao);
+    return this.o.db.totals(hongbao);
   }
 
   /** 排行榜：已得最多的前 10 个，昵称、已得、赢了几局、在玩 / 还没领 / 已领 */
@@ -284,7 +305,7 @@ export class Hub {
     return h ? this.left(h.info) : null;
   }
 
-  /** 网页报来领到了（只用来在排行榜上写“已领”） */
+  /** 网页报来领到了：排行榜上写“已领”，也不用再替这个人推送 */
   claimed(conn: Conn) {
     const who = conn.who;
     if (who && this.o.db.markClaimed(who.claims.hongbao, who.claims.sub))
@@ -319,17 +340,20 @@ export class Hub {
     for (const c of h.conns) c.send(msg);
   }
 
-  /** 重读连着人的红包：结束了、快截止了就收尾 */
+  /** 看一遍有人连着、有人在玩、有人没到账的红包：结束了、快截止了就收尾，没领的替玩家交凭证 */
   async sweep() {
-    for (const [id, h] of this.hbs) {
-      if (h.conns.size === 0) {
-        this.hbs.delete(id);
-        continue;
-      }
+    for (const id of new Set([...this.hbs.keys(), ...this.o.db.open()])) {
+      const h = this.hbs.get(id);
+      if (h?.conns.size === 0) this.hbs.delete(id);
       const info = await this.o.infos.get(id);
-      if (info && info !== "missing") h.info = info;
-      const why = this.blocked(h.info);
-      if (why === "ended" || why === "closing") await this.stopAll(h.info, why);
+      if (!info || info === "missing") continue;
+      if (h) h.info = info;
+      const why = this.blocked(info);
+      if (why === "ended") this.o.db.stop(id);
+      if (why === "ended" || why === "closing") await this.stopAll(info, why);
+      if (why === "ended" || info.paused) continue;
+      // 不等它：推送要等结果，别的红包照常看
+      void this.o.payouts.run(id).then((paid) => paid && this.spread(id));
     }
   }
 }

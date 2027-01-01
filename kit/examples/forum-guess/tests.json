@@ -378,6 +378,58 @@
           }
         }
       ]
+    },
+    {
+      "name": "问了 3 分钟都连不上：公开答案，告诉还没猜中的人",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "players": {
+        "小明": {
+          "state": {
+            "tries": 1
+          }
+        }
+      },
+      "steps": [
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://guess.example.com/api/late",
+              "error": "unreachable"
+            }
+          ],
+          "expect": {
+            "retryAfter": 30
+          }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "at": "2026-10-24T14:03:30+08:00",
+          "fetch": [
+            {
+              "url": "https://guess.example.com/api/late",
+              "error": "unreachable"
+            }
+          ],
+          "expect": {
+            "people": {
+              "小明": {
+                "settled": 0,
+                "message": "红包结束时连不上帖子的机器人，最后几条回复可能没算上"
+              }
+            },
+            "view": {
+              "summary": "答案是 50。最后几条帖子回复可能没算上"
+            }
+          }
+        }
+      ]
     }
   ]
 }

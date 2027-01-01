@@ -1,5 +1,5 @@
 // 玩法后端和红包站说话要用的两样，直接拿去用：Node 20 以上、Bun、Cloudflare Workers
-// 都能跑，不用装包。规则见开发包 AGENTS.md 的“后端推送事件”。
+// 都能跑，不用装包。规则见开发包 AGENTS.md 的“后端推送”。
 // - 往红包站推送：makeKey() 生成钥匙，publicKeys() 是要公开的那一半，
 //   hongbaoPush() 签名、发送、等结果，该重试的按规则重试。
 // - 验判定器发来的请求：readSiteToken() 验 X-Hb-Token，告诉你是哪个红包。
@@ -182,7 +182,7 @@ export async function readSiteToken(token, { site, self }) {
     const now = Date.now() / 1000;
     if (alg !== "ES256" || claims.iss !== `${site}/judge`) return null;
     if (claims.aud !== self || claims.exp + 30 < now) return null;
-    const key = (await siteKeys(site)).find((one) => one.kid === kid);
+    const key = await siteKey(site, kid);
     if (!key) return null;
     const { kty, crv, x, y } = key;
     const jwk = { kty, crv, x, y };
@@ -199,11 +199,12 @@ export async function readSiteToken(token, { site, self }) {
 }
 
 let kept = { keys: [], at: 0 };
-/** 红包站的公钥，10 分钟读一次。 */
-async function siteKeys(site) {
-  if (Date.now() - kept.at < 10 * MINUTE) return kept.keys;
+/** 红包站的公钥，10 分钟读一次；没见过的 kid 提前读，最多 1 分钟一次。 */
+async function siteKey(site, kid) {
+  const known = () => kept.keys.find((one) => one.kid === kid);
+  if (Date.now() - kept.at < (known() ? 10 : 1) * MINUTE) return known();
   const response = await fetch(`${site}/api/page-identity/keys`);
   const { keys } = await response.json();
   kept = { keys, at: Date.now() };
-  return keys;
+  return known();
 }

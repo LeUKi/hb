@@ -1,7 +1,7 @@
-// 领取凭证（开发包 AGENTS.md「中大型游戏」的 v1）：
+// 领取凭证（开发包 AGENTS.md 的“中大型游戏：游戏放在自己的服务上”）：
 //   v1.<openedAt 毫秒>.<LINUX DO ID>.<金额（最小单位）>.<钥匙>.<签名>
-// 一人一张：结束时签，金额是这个人这一局一共得的；再要回同一张。手里没有奖励的不签。
-// 签名 ES256（P-256），对前面几段签，base64url 86 个字。私钥只在服务器的一个文件里，公钥写在 judge.js。
+// 一人一张：几局都完了时签，金额是这个人一共得的；再要回同一张。没有奖励的不签。
+// 签名 ES256（P-256），签的是它前面的全部文字，base64url 86 个字。私钥只在服务器的一个文件里，公钥写在 judge.js。
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -62,28 +62,30 @@ export function parseVoucher(
     : null;
 }
 
-/** 服务器上的钥匙文件：没有就生成一把，之后一直用它；谁都不用经手私钥 */
-export async function loadOrCreateKey(
+/** 服务器上的钥匙文件：没有就用 make 生成，之后一直用它；谁都不用经手私钥 */
+export async function keyFile<T>(
   file: string,
-  kid = DEFAULT_KID,
-  log = (s: string) => console.log(s),
-): Promise<Jwk> {
+  make: () => Promise<T>,
+): Promise<T> {
   const f = Bun.file(file);
   if (await f.exists()) return JSON.parse(await f.text());
+  const made = await make();
+  mkdirSync(dirname(file), { recursive: true });
+  await Bun.write(file, JSON.stringify(made));
+  await Bun.$`chmod 600 ${file}`.quiet().nothrow();
+  console.log(`生成了钥匙，私钥只在 ${file}`);
+  return made;
+}
+
+/** 签凭证的新钥匙（JWK） */
+export async function newVoucherKey(): Promise<Jwk> {
   const pair = (await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
     true,
     ["sign", "verify"],
   )) as CryptoKeyPair;
-  const jwk: Jwk = {
-    ...(await crypto.subtle.exportKey("jwk", pair.privateKey)),
-    kid,
-  };
-  mkdirSync(dirname(file), { recursive: true });
-  await Bun.write(file, JSON.stringify(jwk));
-  await Bun.$`chmod 600 ${file}`.quiet().nothrow();
-  log(`生成了签名钥匙 ${kid}，私钥只在 ${file}`);
-  return jwk;
+  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  return { ...jwk, kid: DEFAULT_KID };
 }
 
 export const publicOf = (jwk: Jwk) => ({

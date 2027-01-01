@@ -31,13 +31,13 @@ const useRoles: Role[] = [
     to: "/help/claim",
     icon: Gift,
     title: "领红包",
-    note: "口令、领不到、什么时候到账",
+    note: "口令、小游戏、微通知、到账",
   },
   {
     to: "/help/send",
     icon: Plus,
     title: "发红包",
-    note: "商户、玩法、设置、发放暂停",
+    note: "商户、玩法、小游戏、发放暂停",
   },
   {
     to: "/help/tips",
@@ -58,7 +58,7 @@ const makeRoles: Role[] = [
     to: "/help/start",
     icon: Braces,
     title: "做玩法",
-    note: "判定器、附带网页、自己的服务",
+    note: "自己写小游戏：定时揭晓、每人倒数",
   },
   {
     to: "/help/points",
@@ -68,15 +68,32 @@ const makeRoles: Role[] = [
   },
 ];
 
-const asked: { q: string; to: string }[] = [
+type Asked = { q: string; to: string };
+
+const claimAsked: Asked[] = [
   { q: "口令没错，为什么匹配不到红包？", to: "/help/claim#q-no-match" },
   { q: "为什么说我不在领取范围里？", to: "/help/claim#q-not-in-scope" },
   { q: "领到的什么时候到账？", to: "/help/claim#q-when-paid" },
   { q: "提示没有 Credit 账户怎么办？", to: "/help/claim#q-no-credit" },
+  { q: "点了“开”，为什么还没有钱？", to: "/help/claim#q-play" },
+  { q: "我没操作，金额为什么变了？", to: "/help/claim#q-changed" },
+  { q: "参加要先预留微通知，是什么意思？", to: "/help/claim#q-reserve" },
+  {
+    q: "网页打不开、是空白的，或者没反应怎么办？",
+    to: "/help/claim#q-page-play",
+  },
+];
+
+const sendAsked: Asked[] = [
   { q: "发红包要先做什么？", to: "/help/send#q-before-send" },
+  { q: "能用别人写的小游戏发红包吗？", to: "/help/send#q-use-judge" },
+  {
+    q: "判定器出错，红包暂停领取了怎么办？",
+    to: "/help/send#q-judge-paused",
+  },
   { q: "发放暂停、余额不足是怎么回事？", to: "/help/send#q-funds-paused" },
   { q: "怎么开通🐟额 PLUS？", to: "/help/fish#q-plus-join" },
-  { q: "怎么做一个小游戏红包？", to: "/help/start#q-first-game" },
+  { q: "想做一个新玩法，从哪里开始？", to: "/help/start#q-first-game" },
 ];
 
 /** A real link the router follows; a modified click opens a new tab. */
@@ -141,6 +158,29 @@ function RoleCards({ roles }: { roles: Role[] }) {
   );
 }
 
+function AskedRows({ rows }: { rows: Asked[] }) {
+  return (
+    <Panel as="ul" className="arrive-rows grid gap-0.5 p-1.5">
+      {rows.map((item) => (
+        <li key={item.to}>
+          <Squircle radius={radius.row}>
+            <Go
+              to={item.to}
+              className="flex min-h-12 items-center gap-3 px-3 py-2 press hover:bg-fill-2"
+            >
+              <span className="min-w-0 flex-1 text-ink">{item.q}</span>
+              <ChevronRight
+                className="lead-on size-4 shrink-0 text-ink-3"
+                aria-hidden="true"
+              />
+            </Go>
+          </Squircle>
+        </li>
+      ))}
+    </Panel>
+  );
+}
+
 /** /help: pick what you came to do, or go straight to a common question. */
 export function HelpView() {
   // A phone has no shortcut keys: the 地址条 is the way in.
@@ -165,25 +205,11 @@ export function HelpView() {
       <PageSection title="开发和接入">
         <RoleCards roles={makeRoles} />
       </PageSection>
-      <PageSection title="大家常问">
-        <Panel as="ul" className="arrive-rows grid gap-0.5 p-1.5">
-          {asked.map((item) => (
-            <li key={item.to}>
-              <Squircle radius={radius.row}>
-                <Go
-                  to={item.to}
-                  className="flex min-h-12 items-center gap-3 px-3 py-2 press hover:bg-fill-2"
-                >
-                  <span className="min-w-0 flex-1 text-ink">{item.q}</span>
-                  <ChevronRight
-                    className="lead-on size-4 shrink-0 text-ink-3"
-                    aria-hidden="true"
-                  />
-                </Go>
-              </Squircle>
-            </li>
-          ))}
-        </Panel>
+      <PageSection title="领红包的人常问">
+        <AskedRows rows={claimAsked} />
+      </PageSection>
+      <PageSection title="发红包的人常问">
+        <AskedRows rows={sendAsked} />
       </PageSection>
     </Page>
   );

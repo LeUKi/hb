@@ -1,12 +1,9 @@
 {
-  "$schema": "../../tests.schema.json",
-  "params": {
-    "max": 100
-  },
+  "$schema": "../../tests.hooks.schema.json",
+  "params": { "max": 100 },
   "tests": [
     {
       "name": "安全，区间变小，写一条动态",
-      "input": "50",
       "state": {
         "max": 100,
         "bomb": 42,
@@ -16,13 +13,15 @@
         "round": 1,
         "bombs": 5
       },
+      "who": "小明",
+      "input": "50",
       "expect": {
-        "message": "安全！炸弹在 1–49 之间",
-        "stateIncludes": {
-          "low": 1,
-          "high": 49,
-          "guessed": [50]
+        "player": {
+          "message": "安全！炸弹在 1–49 之间",
+          "announce": "猜了 50，安全",
+          "settled": null
         },
+        "stateIncludes": { "low": 1, "high": 49, "guessed": [50] },
         "view": {
           "summary": "第 1 颗炸弹 · 安全区间 1–49",
           "data": {
@@ -33,14 +32,11 @@
             "round": 1,
             "bombs": 5
           }
-        },
-        "announce": "猜了 50，安全",
-        "settled": null
+        }
       }
     },
     {
       "name": "踩中：领一份，埋下第 2 颗，区间重来",
-      "input": "42",
       "state": {
         "max": 100,
         "bomb": 42,
@@ -50,28 +46,23 @@
         "round": 1,
         "bombs": 5
       },
+      "who": "小明",
+      "input": "42",
       "expect": {
-        "message": "踩中了炸弹！",
-        "stateIncludes": {
-          "low": 1,
-          "high": 100,
-          "guessed": [],
-          "round": 2
+        "player": {
+          "message": "踩中了炸弹！",
+          "announce": "踩中了炸弹，领到一份，第 2 颗已经埋好",
+          "settled": 2000
         },
-        "viewIncludes": {
-          "summary": "第 2 颗炸弹 · 安全区间 1–100"
-        },
-        "announce": "踩中了炸弹，领到一份，第 2 颗已经埋好",
-        "end": false,
-        "settle": true
+        "stateIncludes": { "low": 1, "high": 100, "guessed": [], "round": 2 },
+        "viewIncludes": { "summary": "第 2 颗炸弹 · 安全区间 1–100" },
+        "end": false
       }
     },
     {
       "name": "最后一颗：不再埋，奖池分完，红包结束",
-      "input": "42",
-      "hongbao": {
-        "total": 1000
-      },
+      "params": { "max": 100, "bombs": 3 },
+      "hongbao": { "total": 1000 },
       "claims": 2,
       "state": {
         "max": 100,
@@ -82,23 +73,20 @@
         "round": 3,
         "bombs": 3
       },
+      "who": "小明",
+      "input": "42",
       "expect": {
-        "message": "踩中了最后一颗炸弹！",
-        "viewIncludes": {
-          "summary": "第 3 颗炸弹被踩中，红包领完了"
+        "player": {
+          "message": "踩中了最后一颗炸弹！",
+          "announce": "踩中了最后一颗炸弹",
+          "settled": 800
         },
-        "announce": "踩中了最后一颗炸弹",
-        "settled": 800,
+        "viewIncludes": { "summary": "第 3 颗炸弹被踩中，红包领完了" },
         "end": true
-      },
-      "params": {
-        "max": 100,
-        "bombs": 3
       }
     },
     {
       "name": "区间外",
-      "input": "70",
       "state": {
         "max": 100,
         "bomb": 42,
@@ -108,15 +96,18 @@
         "round": 1,
         "bombs": 5
       },
+      "who": "小明",
+      "input": "70",
       "expect": {
-        "message": "请猜 1 到 49 之间的整数",
-        "announce": "",
-        "settled": null
+        "player": {
+          "message": "请猜 1 到 49 之间的整数",
+          "announce": "",
+          "settled": null
+        }
       }
     },
     {
       "name": "不是整数",
-      "input": "五十",
       "state": {
         "max": 100,
         "bomb": 42,
@@ -126,9 +117,10 @@
         "round": 1,
         "bombs": 5
       },
+      "who": "小明",
+      "input": "五十",
       "expect": {
-        "message": "请猜 1 到 100 之间的整数",
-        "settled": null
+        "player": { "message": "请猜 1 到 100 之间的整数", "settled": null }
       }
     },
     {
@@ -147,24 +139,47 @@
           "who": "小明",
           "input": "50",
           "expect": {
-            "message": "安全！炸弹在 1–49 之间",
-            "settled": null
+            "player": { "message": "安全！炸弹在 1–49 之间", "settled": null }
           }
         },
         {
           "who": "小红",
           "input": "30",
           "expect": {
-            "message": "安全！炸弹在 31–49 之间",
-            "settled": null
+            "player": { "message": "安全！炸弹在 31–49 之间", "settled": null }
           }
         },
         {
           "who": "小明",
           "input": "42",
           "expect": {
-            "announce": "踩中了炸弹，领到一份，第 2 颗已经埋好",
-            "settle": true
+            "player": {
+              "announce": "踩中了炸弹，领到一份，第 2 颗已经埋好",
+              "settled": 2000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "刚开放：埋好第 1 颗，区间是整个范围",
+      "open": true,
+      "expectOpen": {
+        "stateIncludes": {
+          "low": 1,
+          "high": 100,
+          "guessed": [],
+          "round": 1,
+          "bombs": 5
+        },
+        "viewIncludes": { "summary": "第 1 颗炸弹 · 安全区间 1–100" }
+      },
+      "steps": [
+        {
+          "who": "小明",
+          "input": "101",
+          "expect": {
+            "player": { "settled": null, "message": "请猜 1 到 100 之间的整数" }
           }
         }
       ]

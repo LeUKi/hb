@@ -96,7 +96,9 @@ describe("link previews", () => {
     const page = await visit("/help/claim");
     expect(page.title).toBe("领红包 · lafish的红包站");
     expect(page.meta("og:title")).toBe("领红包 · 帮助中心");
-    expect(page.meta("og:description")).toBe("口令、领不到、什么时候到账。");
+    expect(page.meta("og:description")).toBe(
+      "口令、小游戏红包怎么玩、领不到、什么时候到账。",
+    );
     expect(page.meta("og:url")).toBe(`${ORIGIN}/help/claim`);
     expect(page.meta("og:image")).toBe(`${ORIGIN}/og.png`);
     expect(page.meta("twitter:card")).toBe("summary");

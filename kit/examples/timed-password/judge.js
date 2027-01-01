@@ -1,6 +1,6 @@
 // 限时口令：口令按时间轮换，只有当时的那个算数。
-// - 第 1 个口令从开放起用，往后每段时间换下一个；口令都结束后公开。
-// - 输入过期的口令，告诉他过期了；比较前用 tools.text.normalize。
+// - 第 1 个口令从开放起用，到时间换下一个，每个用几分钟是参数；口令都结束后公开。
+// - 输入过期的口令，回复“已经过期了”；比较前用 tools.text.normalize。
 // - 奖池按“几个人能领”平均分，对了就结算；分完红包自动结束。
 // 金额都是整数，单位是分。
 
@@ -13,7 +13,7 @@ export const params = [
   {
     key: "passwords",
     label: "口令",
-    hint: "第 1 个从开放起用，往后每段时间换下一个",
+    hint: "第 1 个从开放起用，到时间换下一个",
     type: "list",
     revealAtEnd: true,
     minItems: 1,
@@ -45,23 +45,22 @@ export const hongbao = {
 
 /** @typedef {{ passwords: string[], minutes: number, winners: number }} Timed */
 
-/**
- * @param {import("../../judge").Submission} submission
- * @param {import("../../judge").Tools} tools
- * @returns {import("../../judge").Verdict}
- */
-export function judge(submission, tools) {
-  const { input, now, hongbao } = submission;
-  const { passwords, minutes, winners } = /** @type {Timed} */ (
-    submission.params
-  );
+/** @type {import("../../judge").OnUserSubmit} */
+export function onUserSubmit({ input, player, now, hongbao, params }, tools) {
+  const { passwords, minutes, winners } = /** @type {Timed} */ (params);
+  // 写给提交的这个人：加多少、结不结算、回复什么
+  const me = (item) => ({ players: [{ id: player.id, ...item }] });
   const index = Math.floor((now - hongbao.openedAt) / (minutes * 60000));
   const typed = tools.text.normalize(input);
   const same = (password) => tools.text.normalize(password) === typed;
-  if (index >= passwords.length) return { message: "口令都过期了" };
+  if (index >= passwords.length) return me({ message: "口令都过期了" });
   if (same(passwords[index]))
-    return { add: tools.money.even(winners), settle: true, message: "对了！" };
+    return me({
+      add: tools.money.even(winners),
+      settle: true,
+      message: "对了！",
+    });
   if (passwords.slice(0, index).some(same))
-    return { message: "这个口令已经过期了" };
-  return { message: "口令不对" };
+    return me({ message: "这个口令已经过期了" });
+  return me({ message: "口令不对" });
 }
