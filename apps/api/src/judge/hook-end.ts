@@ -99,7 +99,7 @@ async function recordEndFailure(
 }
 
 /** What it took to be tried is not counted from before it was held up. */
-const forgetTries = (env: ApiBindings, activityId: string) =>
+export const forgetTries = (env: ApiBindings, activityId: string) =>
   env.DB.prepare(
     "UPDATE activity_code SET end_first_at = NULL, end_next_at = NULL WHERE activity_id = ? AND end_first_at IS NOT NULL",
   )
@@ -110,18 +110,14 @@ const forgetTries = (env: ApiBindings, activityId: string) =>
 export type LostRuns = { runs: number; lastAt: number };
 
 /** What came of it before, as the 红包's object keeps it (runDueWake). */
-export type BeforeEnding = {
-  /** 维护模式 kept its object from running since it was last tried. */
-  held?: boolean;
-  lost?: LostRuns | undefined;
-};
+export type BeforeEnding = { lost?: LostRuns | undefined };
 
 /** Runs it, if it is due and may (runWake, which looked at the time). */
 export async function runEnding(
   env: ApiBindings,
   found: HookedHongbao,
   hooks: JudgeHooks,
-  { held = false, lost }: BeforeEnding = {},
+  { lost }: BeforeEnding = {},
 ): Promise<WakeOutcome> {
   if (inMaintenanceMode(env)) return { kind: "wait" };
   let { activity } = found;
@@ -152,7 +148,7 @@ export async function runEnding(
       { n: row.settlingRun, ended: false, settles: true },
       hooks,
     );
-  const firstAt = (held ? null : row.endFirstAt) ?? Date.now();
+  const firstAt = row.endFirstAt ?? Date.now();
   if (firstAt !== row.endFirstAt)
     await env.DB.prepare(
       "UPDATE activity_code SET end_first_at = ?, end_next_at = NULL WHERE activity_id = ?",

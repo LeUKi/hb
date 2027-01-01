@@ -158,7 +158,7 @@ import {
   savePush,
   waitingPush,
 } from "./judge/events";
-import type { LostRuns } from "./judge/hook-end";
+import { forgetTries, type LostRuns } from "./judge/hook-end";
 import { isSettling, pendingTotal, settlingPaused } from "./judge/ledger";
 import type { WakeOutcome } from "./judge/run-outcome";
 import {
@@ -1942,8 +1942,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     };
     return this.serialize(async () => {
       const held = (await this.ctx.storage.get(WAKE_HELD)) === true;
-      if (held) await this.ctx.storage.delete(WAKE_HELD);
       const ends = wake?.over === 1;
+      if (held && !ends) await this.ctx.storage.delete(WAKE_HELD);
       // Those before a 维护 say nothing of what comes after it.
       const lost =
         ends && !held
@@ -1956,9 +1956,16 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           lastAt: Date.now(),
         });
       const hooks = this.claimHooks(id);
-      const before = { held, lost };
+      const run = async () => {
+        // Its time starts over too: known to be held until that is written.
+        if (held && ends) {
+          await forgetTries(this.env, id);
+          await this.ctx.storage.delete(WAKE_HELD);
+        }
+        return runWake(this.env, id, hooks, { lost });
+      };
       const outcome: WakeOutcome = wake
-        ? await runWake(this.env, id, hooks, before).catch((error) => {
+        ? await run().catch((error) => {
             console.error("activity_wake_failed", {
               activityId: id,
               errorName: error instanceof Error ? error.name : typeof error,

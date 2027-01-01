@@ -184,6 +184,7 @@ export function judgeRefusesPoints(
  */
 export const judgeTypes = (
   declarations: JudgeDeclarations | null,
+  /** The one it goes out with: its sender may have taken the 判定器's off. */
   page: string | null,
 ) => {
   const hooks = declarations?.hooks;

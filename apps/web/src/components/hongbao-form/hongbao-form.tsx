@@ -1277,7 +1277,7 @@ export function HongbaoForm({
               pageProblem={pageProblem}
               borrow={borrow}
               start={start}
-              untyped={!judgeTypes(declarations, pageCarried)}
+              untyped={!judgeTypes(declarations, pageUrl)}
               hint={
                 startHint && !editing
                   ? hasParams

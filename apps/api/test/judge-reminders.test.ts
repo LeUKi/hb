@@ -7,7 +7,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import type { ApiBindings } from "../src/env";
-import { nextDueSql } from "../src/judge/timers";
+import { nextDueSql, timerStatements } from "../src/judge/timers";
 import { nextTold } from "../src/notices/judge";
 import { sweepPermits } from "../src/notices/mini";
 import { handleNoticeBatch } from "../src/notices/outbox";
@@ -214,6 +214,56 @@ describe("a reminder (docs/judge-hooks-design.md §5)", () => {
     expect(next.results).toEqual([{ at: null }]);
     expect(next.meta.rows_read).toBeLessThan(10);
   });
+
+  it("is taken back from 500 people at a time without the others waiting for it", async () => {
+    const id = await offering("[]");
+    const many = JSON.stringify(
+      Array.from({ length: 500 }, (_, person) => `${id}-${person}`),
+    );
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO users (id, external_id, username, display_name, created_at, updated_at)
+        SELECT value, value, value, '多人', 0, 0 FROM json_each(?)`).bind(many),
+      env.DB.prepare(`INSERT INTO code_judge_people (activity_id, user_id, judged, claimed, first_at, last_at)
+        SELECT ?, value, 1, 0, 0, 0 FROM json_each(?)`).bind(id, many),
+    ]);
+    const at = Math.ceil(Date.now() / MINUTE) * MINUTE + HOUR;
+    const write = (from: number) =>
+      env.DB.batch(
+        timerStatements(
+          env,
+          id,
+          {
+            people: Array.from({ length: 500 }, (_, person) => ({
+              userId: `${id}-${person}`,
+              timers: [],
+              reminders: Array.from(
+                { length: REMINDERS_MAX - from },
+                (_, round) => ({
+                  key: `r${from + round}`,
+                  at: at + round * MINUTE,
+                  title: "开打",
+                  message: "快开始了",
+                }),
+              ),
+            })),
+          },
+          Date.now(),
+        ),
+      );
+    const half = REMINDERS_MAX / 2;
+    await write(0);
+    const [taken] = await write(half);
+    expect(taken?.meta.changes).toBe(500 * half);
+    // Each looked up, not looked for: a fifth of a second.
+    expect(taken?.meta.duration).toBeLessThan(3_000);
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS n, COUNT(DISTINCT user_id) AS people, MIN(CAST(substr(key, 2) AS INTEGER)) AS first FROM judge_timers WHERE activity_id = ? AND kind = 'reminder'",
+      )
+        .bind(id)
+        .first(),
+    ).toEqual({ n: 500 * half, people: 500, first: half });
+  }, 60_000);
 
   it("is turned on for the first of several, as many as there are 微通知 for", async () => {
     const user = await actor();

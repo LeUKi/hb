@@ -188,11 +188,12 @@ export function timerStatements(
           ),
         ]
       : []),
+    // As one value: of two, SQLite reads the whole list for each it has not.
     ...(reminded.length > 0
       ? [
           env.DB.prepare(`DELETE FROM judge_timers WHERE activity_id = ?1 AND kind = 'reminder'
             AND user_id IN (SELECT value FROM json_each(?2))
-            AND (user_id, key) NOT IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?3))`).bind(
+            AND json_array(user_id, key) NOT IN (SELECT json_array(json_extract(value, '$[0]'), json_extract(value, '$[1]')) FROM json_each(?3))`).bind(
             activityId,
             JSON.stringify(reminded.map(({ userId }) => userId)),
             JSON.stringify(reminders),
