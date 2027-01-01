@@ -34,7 +34,7 @@
 
 - 所有维护任务都超过十五分钟没有动静，就是定时维护停了：站长的会话里带着从什么时候起（`adminWaiting.maintenance.stoppedSince`），头像上的红点也亮。只跑过一项任务时不判断。
 - 新的维护任务 `balance_ledger`（“🐟额对账”）：每小时对一次账，两次都对不上的写进概览，规则见 [🐟额设计](balance-design.md) 第 7 节。回退到没有它的版本时，把 `maintenance_runs` 里 `balance_ledger` 那一行删掉，不然概览会一直说它没有再跑。
-- “等了超过一小时”的付款不再算结果不明的，数字和点开的列表是同一条规则（`apps/api/src/admin/waiting.ts` 的 `paymentOverdueSql`）。结果不明一到三小时的在付款页的“结果不明”里看，超过三小时的在“要处理的”里。
+- “等了超过一小时”的付款不再算结果不明的，数字和点开的列表是同一条规则（`apps/api/src/admin/waiting.ts` 的 `paymentOverdueSql`）。结果不明一到三小时的在付款页的“结果不明”里看，超过三小时的在“要处理的”里；本站还会自己补发的不进“要处理的”，一直在“结果不明”里看（2027-01-02）。
 
 **2026-12-27 暂停付款**（概览的运行情况，只在正式环境有；`POST /api/admin/real-payments/pause`）：
 

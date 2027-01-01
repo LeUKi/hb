@@ -14,7 +14,10 @@ export type AdminRuntimeFlag = {
 export type AdminWaiting = {
   /** Draws past their time. */
   activities: { draws: number; since?: number | null };
-  /** No result for three hours; 发放异常 not waiting for its claimant. */
+  /**
+   * No result for three hours, and not to be sent again by the site itself;
+   * 发放异常 not waiting for its claimant.
+   */
   payments: { stuck: number; attention: number; since?: number | null };
   balance: { topups: number; withdrawals: number; since?: number | null };
   /** Under review, words changed and not seen, payouts with no result. */

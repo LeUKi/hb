@@ -12,7 +12,9 @@ import type { ApiBindings } from "../env";
 import { decryptString } from "../security/crypto";
 import { listedPaymentSql } from "./current";
 import { decodeTimeCursor, encodeTimeCursor } from "./merchants";
+import { ordinaryPaymentSql } from "./policy";
 import { sanitizeUpstreamMessage } from "./real-protocol";
+import { UNKNOWN_REFUSAL_RETRY_MS, unknownRefusalSql } from "./recovery";
 import { endsRefusedSql, heldForRecipientSql } from "./resend-rules";
 import { paymentStandings, standingRow } from "./standing";
 
@@ -338,23 +340,73 @@ export async function merchantPaymentDetail(
   };
 }
 
-/** Unknown this long after its first send: nothing automatic is left to try. */
-export const STUCK_PAYMENT_MS = ADMIN_STUCK_PAYMENT_MS;
+/** SQL: the result of payment `p` is unknown, too long after its first send. */
+export const paymentStuckSql = (p: "p", now: number) =>
+  `${p}.unknown_outcome=1 AND ${p}.first_send_at<${Math.floor(now) - ADMIN_STUCK_PAYMENT_MS}`;
+
+/**
+ * However it goes on, the 站长 is told of a payment whose result is unknown
+ * this long after its first send. The day's limit keeps one back for a day
+ * and half an hour at most (quota.ts), and the sends after that take less
+ * than three hours more (UNKNOWN_REFUSAL_RETRY_MS).
+ */
+const RESENDS_OVER_MS = 30 * 3_600_000;
+
+/**
+ * SQL: payment `p`, its result unknown, is still to be sent again by the
+ * site itself (recovery.ts), so there is nothing for the 站长 to do yet.
+ * On 2027-01-02 two refused in unknown words waited a day for the daily
+ * limit to let them go, and stood in 要处理 all that time.
+ *
+ * - No sign of an order, or only just one: sent again and taken, it is
+ *   looked up within seconds (and is the 站长's three hours after that).
+ * - The merchant's app and key are the ones a send of it needs: without them
+ *   it never goes.
+ * - Sent no more often with no clear answer than the site sends one refused
+ *   in unknown words. One that Credit never answers is sent again for ever,
+ *   and after as many tries somebody should know.
+ * - Its next send has a time, and that is not long past: real payments are
+ *   switched off, or Credit answers no lookup.
+ */
+function goesAgainByItselfSql(p: "p", now: number) {
+  const late = Math.floor(now) - ADMIN_STUCK_PAYMENT_MS;
+  return `${p}.status IN ('sending','reconciling') AND (${p}.order_observed_at>${late} OR (
+    ${ordinaryPaymentSql(p)}
+    AND ${p}.external_order_id IS NULL AND ${p}.order_observed_at IS NULL
+    AND ${p}.order_evidence IS NULL AND ${p}.send_acknowledged_at IS NULL
+    AND ${p}.first_send_at>${Math.floor(now) - RESENDS_OVER_MS}
+    AND CASE
+      WHEN ${p}.send_block_reason IS NULL OR ${p}.send_block_reason IN ('quota','funds','throttled')
+        THEN ${p}.next_send_at>${late}
+      WHEN ${p}.send_block_reason='http' THEN EXISTS(SELECT 1 FROM payment_attempts a WHERE a.id=(
+          SELECT l.id FROM payment_attempts l WHERE l.task_id=${p}.id AND l.operation='send'
+          ORDER BY l.started_at DESC,l.id DESC LIMIT 1)
+        AND ${unknownRefusalSql("a")} AND a.finished_at>${late})
+      END
+    AND (SELECT COUNT(*) FROM payment_attempts a WHERE a.task_id=${p}.id
+      AND a.operation='send' AND a.outcome='unknown')<=${UNKNOWN_REFUSAL_RETRY_MS.length}
+    AND EXISTS(SELECT 1 FROM merchants m JOIN merchant_credentials c
+        ON c.merchant_id=m.id AND c.version=m.credential_version AND c.client_id=m.client_id
+      WHERE m.id=${p}.merchant_id AND c.verification_status='passed'
+        AND m.client_id=COALESCE((SELECT i.corrected_client_id FROM payment_identity_corrections i
+          WHERE i.task_id=${p}.id ORDER BY i.version DESC LIMIT 1),${p}.client_id))))`;
+}
 
 /**
  * SQL: payments nothing automatic will finish, for the 站长 to look at:
- * unknown for over STUCK_PAYMENT_MS (the one bound value: that time), past
- * the same-业务号 resends (recovery.ts; two such sat nine hours unseen,
- * 2026-11-05), or 发放异常 that is not only waiting for its claimant to send
- * it again, nor for the payments job to end it in minutes. One still
- * `pending` or `waiting` was never sent, or its answer is known: left out by
- * name, so a long line costs this read nothing.
- * COALESCE: one stopped with no reason kept is counted, not lost to a NULL.
+ * unknown for over ADMIN_STUCK_PAYMENT_MS and not to be sent again by the
+ * site itself (two such sat nine hours unseen, 2026-11-05), or 发放异常 that
+ * is not only waiting for its claimant to send it again, nor for the
+ * payments job to end it in minutes. One still `pending` or `waiting` was
+ * never sent, or its answer is known: left out by name, so a long line
+ * costs this read nothing.
+ * COALESCE: one stopped with no reason kept, or with a part of either rule
+ * missing, is counted, not lost to a NULL.
  */
-export function paymentWaitsForAdminSql(alias: "p" | "payment_tasks") {
-  return `${alias}.status IN ('sending','reconciling','attention')
-    AND ((${alias}.unknown_outcome=1 AND ${alias}.first_send_at<?)
-      OR (${alias}.status='attention' AND NOT COALESCE((${heldForRecipientSql(alias)}) OR (${endsRefusedSql(alias)}),0)))`;
+export function paymentWaitsForAdminSql(p: "p", now: number) {
+  return `${p}.status IN ('sending','reconciling','attention')
+    AND ((${paymentStuckSql(p, now)} AND NOT COALESCE((${goesAgainByItselfSql(p, now)}),0))
+      OR (${p}.status='attention' AND NOT COALESCE((${heldForRecipientSql(p)}) OR (${endsRefusedSql(p)}),0)))`;
 }
 
 /**

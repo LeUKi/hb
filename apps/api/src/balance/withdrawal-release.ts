@@ -9,15 +9,14 @@
 // nothing.
 import { WITHDRAWAL_RELEASE_WAIT_MS } from "@hb/contracts";
 import type { ApiBindings } from "../env";
-import { UNKNOWN_REFUSAL_RETRY_MS } from "../payments/recovery";
+import {
+  UNKNOWN_REFUSAL_RETRY_MS,
+  unknownRefusalSql,
+} from "../payments/recovery";
 import { wakePayment } from "../payments/scheduler";
 import { BEIJING_OFFSET_MS, nextBeijingMidnight } from "../runtime/day";
 import { balanceError } from "./errors";
 import { withdrawalSettlementStatements } from "./withdrawal-settlement";
-
-/** SQL: a send Credit answered 400 in words this site does not know. */
-const unknownWords = (a: "a" | "s") =>
-  `${a}.outcome='unknown' AND ${a}.reason='http' AND ${a}.http_status=400`;
 
 /** SQL: any sign of an order for payment `p`. */
 const ORDERED = `(p.external_order_id IS NOT NULL OR p.order_observed_at IS NOT NULL OR p.order_evidence IS NOT NULL
@@ -34,9 +33,9 @@ export const STANDSTILL = `(SELECT CASE
     WHEN p.send_block_reason IN ('recipient','self_payment','configuration','validation') THEN
       CASE WHEN s.outcome='rejected' AND s.reason=p.send_block_reason
         AND s.no_order_evidence='protocol_rejection_v1' THEN 'end' ELSE 'look' END
-    WHEN p.send_block_reason='http' AND ${unknownWords("s")} THEN
+    WHEN p.send_block_reason='http' AND ${unknownRefusalSql("s")} THEN
       CASE WHEN (SELECT COUNT(*) FROM payment_attempts a WHERE a.task_id=p.id AND a.operation='send'
-        AND ${unknownWords("a")})>${UNKNOWN_REFUSAL_RETRY_MS.length} THEN 'end' END
+        AND ${unknownRefusalSql("a")})>${UNKNOWN_REFUSAL_RETRY_MS.length} THEN 'end' END
     ELSE 'look' END
   FROM payment_attempts s WHERE s.id=(SELECT a.id FROM payment_attempts a
       WHERE a.task_id=p.id AND a.operation='send' ORDER BY a.started_at DESC,a.id DESC LIMIT 1)

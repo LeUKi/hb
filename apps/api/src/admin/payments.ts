@@ -24,8 +24,8 @@ import { paymentsAhead } from "../payments/line";
 import {
   latestSendOf,
   merchantPaymentDetail,
+  paymentStuckSql,
   paymentWaitsForAdminSql,
-  STUCK_PAYMENT_MS,
 } from "../payments/queries";
 import { paymentStandings, standingRow } from "../payments/standing";
 import { simulatesPayments } from "../runtime/controls";
@@ -184,14 +184,12 @@ function anomalyFilter(
     case "waiting":
       return {
         states: LOOKED_AT_STATES,
-        sql: paymentWaitsForAdminSql("p"),
-        values: [now - STUCK_PAYMENT_MS],
+        sql: paymentWaitsForAdminSql("p", now),
       };
     case "stuck":
       return {
         states: LOOKED_AT_STATES,
-        sql: "p.unknown_outcome=1 AND p.first_send_at<?",
-        values: [now - STUCK_PAYMENT_MS],
+        sql: paymentStuckSql("p", now),
       };
     case "unknown":
       return { states: ADMIN_OPEN_PAYMENTS, sql: "p.unknown_outcome=1" };

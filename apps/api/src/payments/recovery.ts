@@ -111,6 +111,10 @@ export const UNKNOWN_REFUSAL_RETRY_MS = [
   2 * 3_600_000,
 ];
 
+/** SQL: send `a` was refused so. */
+export const unknownRefusalSql = (a: string) =>
+  `${a}.outcome='unknown' AND ${a}.reason='http' AND ${a}.http_status=400`;
+
 /**
  * When a payment whose last send was such a refusal may be sent again; null
  * when its last send was something else, or it was tried enough.

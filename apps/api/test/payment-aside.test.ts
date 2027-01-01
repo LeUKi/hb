@@ -6,7 +6,8 @@ import { passwordAssociatedData } from "../src/activities/storage";
 import { merchantStates, paymentHold } from "../src/admin/merchant-stops";
 import { merchantDetail } from "../src/admin/merchants";
 import { OVERVIEW_QUERIES } from "../src/admin/overview";
-import { paymentDetail } from "../src/admin/payments";
+import { listPayments, paymentDetail } from "../src/admin/payments";
+import { adminWaiting } from "../src/admin/waiting";
 import { createDb } from "../src/db/client";
 import {
   activities,
@@ -464,6 +465,36 @@ async function stuck(f: Fixture, credit: Credit, count = 1) {
   );
   for (const id of f.tasks.slice(0, Math.min(count, ASIDE_MAX)))
     await until(f, credit, () => standsAside(id));
+}
+
+/** What 付款's 要处理 lists, and its tab and 概览 count, by the same rule. */
+async function forAdmin(f: Fixture) {
+  const { items } = await listPayments(f.bindings, { anomaly: "waiting" });
+  const { stuck, attention } = (await adminWaiting(f.bindings)).payments;
+  expect(stuck + attention).toBe(items.length);
+  return items.map((item) => item.id);
+}
+/**
+ * Steps until this is so, and when 要处理 first had the payment: looked at
+ * after each step, and again just before the next.
+ */
+async function toldBefore(
+  f: Fixture,
+  credit: Credit,
+  id: string | undefined,
+  so: () => boolean | Promise<boolean>,
+) {
+  const look = async () => (await forAdmin(f)).includes(id ?? "");
+  for (let round = 0; round < 400; round++) {
+    if (await look()) return now;
+    if (await so()) return null;
+    const due = await realMerchantNextDue(f.bindings, f.merchantId);
+    if (due === null) break;
+    now = Math.max(now, due - 1);
+    if (await look()) return now;
+    await step(f, credit);
+  }
+  throw new Error("Neither told nor over");
 }
 
 describe("让到一边", () => {
@@ -1808,6 +1839,126 @@ describe("让到一边", () => {
     await until(f, credit, () => credit.paid.length === 1, 200);
     expect(now).toBeGreaterThanOrEqual(until5);
     expect(now).toBeLessThan(until5 + MINUTE);
+  });
+
+  it("is not in 要处理 while the day's limit keeps back a send the site makes by itself", async () => {
+    const f = await fixture(2);
+    const credit = fakeCredit();
+    const [id, next] = f.tasks;
+    credit.send((no) => (no === f.numbers[0] ? "words" : "quota"));
+    await until(f, credit, async () => (await row(next)).reason === "quota");
+    const first = (await row(id)).firstSendAt ?? 0;
+    const resumes = (await merchant(f)).quotaUntil ?? 0;
+    expect(resumes).toBeGreaterThan(now);
+    const passes = (so: () => boolean | Promise<boolean>) =>
+      toldBefore(f, credit, id, so);
+    expect(await passes(() => now > first + 3 * HOUR)).toBeNull();
+    // Unknown for over three hours all the same, and found as that.
+    const stuck = await listPayments(f.bindings, { anomaly: "stuck" });
+    expect(stuck.items.map((item) => item.id)).toEqual([id]);
+    expect(await passes(() => now > resumes - HOUR)).toBeNull();
+    expect(credit.sends().filter((no) => no === f.numbers[0])).toHaveLength(1);
+    // Nor while a request about it is on its way, whichever it is.
+    for (const operation of ["query", "send"]) {
+      for (let round = 0; round < 20; round++) {
+        now = Math.max(
+          now + 1,
+          (await realMerchantNextDue(f.bindings, f.merchantId)) ?? now,
+        );
+        const asked = credit.log.length;
+        const release = credit.hang();
+        const over = cycle(f, credit);
+        await vi.waitFor(() => expect(credit.log.length).toBe(asked + 1));
+        expect(await forAdmin(f)).toEqual([]);
+        release();
+        await over;
+        const last = credit.log.at(-1);
+        if (last?.no === f.numbers[0] && last?.operation === operation) break;
+        expect(round).toBeLessThan(19);
+      }
+    }
+    credit.send("ok");
+    expect(
+      await passes(async () => (await row(id)).status === "confirmed"),
+    ).toBeNull();
+    expect(credit.paid).toContain(f.numbers[0]);
+  });
+
+  it("is in 要处理 once the site has sent it as often as it does, the day's limit or not", async () => {
+    const f = await fixture(2);
+    const credit = fakeCredit();
+    const sent = () => credit.sends().filter((no) => no === f.numbers[0]);
+    credit.send((no) => (no === f.numbers[0] ? "words" : "quota"));
+    await until(
+      f,
+      credit,
+      async () => (await row(f.tasks[1])).reason === "quota",
+    );
+    expect(sent()).toHaveLength(1);
+    credit.send((no) => (no === f.numbers[0] ? "words" : "ok"));
+    expect(await toldBefore(f, credit, f.tasks[0], () => false)).toBe(now);
+    expect(sent()).toHaveLength(4);
+    expect((await row(f.tasks[0])).sendBlockReason).toBe("http");
+  });
+
+  it.each(["forbidden", "timeout"] as const)(
+    "is in 要处理 three hours on when the site never sends it again, or Credit never answers (%s)",
+    async (answer) => {
+      const f = await fixture(1);
+      const credit = fakeCredit();
+      credit.send(answer);
+      await cycle(f, credit);
+      const first = (await row(f.tasks[0])).firstSendAt ?? 0;
+      const told = await toldBefore(f, credit, f.tasks[0], () => false);
+      expect(told).toBeGreaterThan(first + 3 * HOUR);
+      expect(told).toBeLessThan(first + 4 * HOUR);
+    },
+  );
+
+  it("is in 要处理 when its next send cannot be made, or waits for too long", async () => {
+    const f = await fixture(1);
+    const credit = fakeCredit();
+    const [id] = f.tasks;
+    credit.send("words");
+    await until(f, credit, () => standsAside(id));
+    await env.DB.prepare(
+      "UPDATE merchants SET quota_until=?,quota_below=1,quota_refusals=9 WHERE id=?",
+    )
+      .bind(now + 90 * HOUR, f.merchantId)
+      .run();
+    const first = (await row(id)).firstSendAt ?? 0;
+    const passes = (so: () => boolean) => toldBefore(f, credit, id, so);
+    expect(await passes(() => now > first + 5 * HOUR)).toBeNull();
+    // Its merchant's key is refused.
+    const key = (status: string) =>
+      env.DB.prepare(
+        "UPDATE merchant_credentials SET verification_status=? WHERE merchant_id=?",
+      )
+        .bind(status, f.merchantId)
+        .run();
+    await key("rejected");
+    expect(await forAdmin(f)).toEqual([id]);
+    await key("passed");
+    expect(await forAdmin(f)).toEqual([]);
+    // Real payments are switched off: three hours after it was to go.
+    const real = (on: number) =>
+      env.DB.prepare(
+        "UPDATE platform_controls SET version=version+1,allow_real_send=?,updated_at=? WHERE id='global'",
+      )
+        .bind(on, now)
+        .run();
+    await real(0);
+    const off = now;
+    const told = await passes(() => now > off + 5 * HOUR);
+    expect(told).toBeGreaterThan(off + 2 * HOUR);
+    await real(1);
+    await step(f, credit);
+    await step(f, credit);
+    expect(await forAdmin(f)).toEqual([]);
+    // And a day and six hours after its first send, whatever it waits for.
+    expect(await passes(() => false)).toBeGreaterThan(first + 30 * HOUR - 1);
+    expect(now).toBeLessThan(first + 31 * HOUR);
+    expect(credit.sends()).toHaveLength(1);
   });
 
   // Whatever Credit answers, whenever the process is lost, and however slow

@@ -6,7 +6,7 @@ import {
   withdrawalNeedsLook,
 } from "../balance/admin-attention";
 import type { ApiBindings } from "../env";
-import { paymentWaitsForAdminSql, STUCK_PAYMENT_MS } from "../payments/queries";
+import { paymentStuckSql, paymentWaitsForAdminSql } from "../payments/queries";
 import { pointsAttention } from "../points/admin";
 import { MAINTENANCE_SEEN_SQL, maintenanceStoppedSince } from "./diagnostics";
 
@@ -22,7 +22,8 @@ export const drawOverdueBefore = (now = Date.now()) =>
 /**
  * SQL: a payment in line (LINE_STATES) made too long ago. One whose result
  * is not known is left out: 结果不明 has its own filter, and past three
- * hours it is in 要处理的, so no payment is counted twice.
+ * hours it is in 要处理的 unless the site sends it again by itself, so no
+ * payment is counted twice.
  */
 export const paymentOverdueSql = (before = "?") =>
   `p.created_at<=${before} AND p.unknown_outcome=0`;
@@ -68,12 +69,10 @@ export async function adminWaitingRead(
   const [payments, draws, balance, points, jobs] = await Promise.all([
     env.DB.prepare(
       `SELECT COUNT(*) AS count,
-        COALESCE(SUM(p.unknown_outcome=1 AND p.first_send_at<?),0) AS stuck,
+        COALESCE(SUM(${paymentStuckSql("p", now)}),0) AS stuck,
         MIN(COALESCE(p.first_send_at,p.created_at)) AS since
-      FROM payment_tasks p WHERE ${paymentWaitsForAdminSql("p")}`,
-    )
-      .bind(now - STUCK_PAYMENT_MS, now - STUCK_PAYMENT_MS)
-      .first<{ count: number; stuck: number; since: number | null }>(),
+      FROM payment_tasks p WHERE ${paymentWaitsForAdminSql("p", now)}`,
+    ).first<{ count: number; stuck: number; since: number | null }>(),
     env.DB.prepare(
       `SELECT COUNT(*) AS count,
         MIN(COALESCE(a.draw_closed_at,a.deadline,a.created_at)) AS since

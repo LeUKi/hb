@@ -36,13 +36,19 @@ export const ADMIN_OPEN_PAYMENTS = [
   "attention",
 ] as const satisfies readonly z.infer<typeof paymentStateSchema>[];
 
-/** Unknown this long after its first send: nothing automatic is left to try. */
+/**
+ * Unknown this long after its first send, a payment is the 站长's to look at,
+ * unless the site is still to send it again by itself (payments/queries.ts).
+ */
 export const ADMIN_STUCK_PAYMENT_MS = 3 * 60 * 60 * 1000;
 
 export const adminPaymentAnomalySchema = z.enum([
   /** What the 付款 tab's number counts (AdminWaiting.payments). */
   "waiting",
-  /** Its outcome unknown for over ADMIN_STUCK_PAYMENT_MS; part of waiting. */
+  /**
+   * Its outcome unknown for over ADMIN_STUCK_PAYMENT_MS: in waiting too, but
+   * for those the site still sends again by itself.
+   */
   "stuck",
   "unknown",
   "attention",
