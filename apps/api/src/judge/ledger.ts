@@ -615,7 +615,13 @@ export async function settleEnded(env: ApiBindings, activityId: string) {
       (await settlingPaused(env, activity))
     )
       return false;
-    await settlePage(env, activity, page.results, Date.now());
+    // Never before the end by the database's clock (events.ts loadPush).
+    await settlePage(
+      env,
+      activity,
+      page.results,
+      Math.max(Date.now(), activity.endedAt ?? 0),
+    );
   }
   return !(await isSettling(env, activityId));
 }

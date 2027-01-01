@@ -719,6 +719,8 @@ type Line = {
   busy: boolean;
   /** Loses the answer to one statement with this in it. */
   loses: string | null;
+  /** Something else happens as the first with this in it is asked. */
+  meets: { sql: string; does: () => Promise<unknown> } | null;
 };
 async function lineOf(id: string, given: Partial<Line> = {}) {
   const line: Line = {
@@ -727,6 +729,7 @@ async function lineOf(id: string, given: Partial<Line> = {}) {
     at: 1,
     busy: false,
     loses: null,
+    meets: null,
     ...given,
   };
   const { DB, ...rest } = bindings;
@@ -755,6 +758,11 @@ async function lineOf(id: string, given: Partial<Line> = {}) {
           if (line.loses !== null && sql.includes(line.loses)) {
             line.loses = null;
             throw lost();
+          }
+          if (line.meets !== null && sql.includes(line.meets.sql)) {
+            const { does } = line.meets;
+            line.meets = null;
+            await does();
           }
           return value.apply(target, args);
         };
@@ -881,6 +889,46 @@ describe("数据库断一下", () => {
       results: [{ index: 0, result: "done", added: 10 }],
     });
     expect(await people(id)).toMatchObject([{ pending: 10 }]);
+  });
+
+  it.each([
+    ["as who is in it is being read", 0],
+    // The end is written by its clock, who it settles by the object's.
+    ["with the database's clock ahead of its object's", -MINUTE],
+  ])("says who was not judged when its 红包 ends, %s", async (_when, ahead) => {
+    const site = await server();
+    const { id, players } = await opened(site, 4);
+    const [one, two, three, last] = players as [Actor, Actor, Actor, Actor];
+    await submit(id, two, "add 4");
+    clock.ahead = ahead;
+    await lineOf(id, {
+      meets: {
+        sql: "SELECT u.id AS userId, u.external_id AS externalId, u.active",
+        does: async () => {
+          expect((await submit(id, last, "end")).status).toBe(200);
+          await vi.waitFor(async () =>
+            expect(await code(id)).toMatchObject({
+              settled_at: expect.any(Number),
+            }),
+          );
+        },
+      },
+    });
+    await push(site, id, {
+      id: "a",
+      users: [one, two, three].map((user) => ({
+        id: uid(user),
+        input: "add 5",
+      })),
+    });
+    await goneOn(id);
+    const { results, ...done } = await over(site, id, "a");
+    expect(done).toMatchObject({ status: "stopped", reason: "ended", done: 0 });
+    expect(results?.map(({ result }) => result)).toEqual([
+      "skipped",
+      "skipped",
+      "skipped",
+    ]);
   });
 
   it("does not say one was left out before it is known, its 红包's end coming first", async () => {

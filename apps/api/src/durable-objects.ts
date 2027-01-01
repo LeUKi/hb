@@ -1944,9 +1944,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       const held = (await this.ctx.storage.get(WAKE_HELD)) === true;
       if (held) await this.ctx.storage.delete(WAKE_HELD);
       const ends = wake?.over === 1;
-      const lost = ends
-        ? await this.ctx.storage.get<LostRuns>(WAKE_LOST)
-        : undefined;
+      // Those before a 维护 say nothing of what comes after it.
+      const lost =
+        ends && !held
+          ? await this.ctx.storage.get<LostRuns>(WAKE_LOST)
+          : undefined;
       // Kept for good before anything of the run goes out.
       if (ends)
         await this.ctx.storage.put<LostRuns>(WAKE_LOST, {

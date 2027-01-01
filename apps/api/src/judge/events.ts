@@ -369,21 +369,23 @@ export async function loadPush(
   if (!row) return null;
   const { users = [] } = await openBody(env, activityId, row.id, row.body);
   const people =
-    await env.DB.prepare(`SELECT u.id AS userId, u.external_id AS externalId, u.active, p.settled_at AS settledAt
+    await env.DB.prepare(`SELECT u.id AS userId, u.external_id AS externalId, u.active,
+        p.settled_at < COALESCE((SELECT finished_at FROM judge_events WHERE activity_id = ?1 AND id = ?3), 9e15) AS settled
       FROM code_judge_people p JOIN users u ON u.id = p.user_id
-      WHERE p.activity_id = ? AND u.external_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`)
-      .bind(activityId, JSON.stringify([...new Set(users.map(({ id }) => id))]))
+      WHERE p.activity_id = ?1 AND u.external_id IN (SELECT CAST(value AS TEXT) FROM json_each(?2))`)
+      .bind(
+        activityId,
+        JSON.stringify([...new Set(users.map(({ id }) => id))]),
+        row.id,
+      )
       .all<{
         userId: string;
         externalId: string;
         active: number;
-        settledAt: number | null;
+        // Whom only the 红包's end settled is one it came before, not one who
+        // had been settled as their turn came. Both are read at one moment.
+        settled: number | null;
       }>();
-  // Whom only the 红包's end settled is one it came before, not one who had
-  // been settled as their turn came.
-  const settled = (person: { settledAt: number | null }) =>
-    person.settledAt !== null &&
-    (row.finishedAt === null || person.settledAt < row.finishedAt);
   const personOf = new Map(
     people.results.map((person) => [Number(person.externalId), person]),
   );
@@ -417,7 +419,7 @@ export async function loadPush(
     const rowId = rowOf.get(index);
     if (rowId !== undefined) results.push([index, id, "done", rowId]);
     else if (!person) results.push([index, id, "not_joined"]);
-    else if (settled(person)) results.push([index, id, "settled"]);
+    else if (person.settled === 1) results.push([index, id, "settled"]);
     else if (person.active !== 1) results.push([index, id, "unable"]);
     else
       todo.push({

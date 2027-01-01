@@ -214,7 +214,10 @@ describe("什么时候执行", () => {
     await join(id, two);
     await ends(id);
     const { endedAt } = await activityRow(id);
-    expect((await submit(id, one, "add 5")).body.result).toBe("ended");
+    // Over already, or settled by then: it is due at once, and may run first.
+    expect(["ended", "already_claimed"]).toContain(
+      (await submit(id, one, "add 5")).body.result,
+    );
     await done(id);
     expect(await stateOf(id)).toEqual({
       reason: "sender",
@@ -533,9 +536,13 @@ describe("执行不了", () => {
     expect(await amounts(id)).toEqual([7]);
   });
 
-  /** Reading everyone's data takes its object down while `falls`. */
+  /** Reading everyone's data (or `at`) takes its object down while `falls`. */
   function fallen() {
-    const seen = { read: 0, falls: true };
+    const seen = {
+      read: 0,
+      falls: true,
+      at: "p.own_state_ciphertext AS ownState",
+    };
     let ctx: DurableObjectState | null = null;
     const proto = ActivityDO.prototype as unknown as {
       alarm(): Promise<void>;
@@ -553,14 +560,16 @@ describe("执行不了", () => {
       sql: string,
     ) {
       const real = prepare.call(this, sql);
-      if (!sql.includes("p.own_state_ciphertext AS ownState")) return real;
+      if (!sql.includes(seen.at)) return real;
       seen.read += 1;
       if (!seen.falls) return real;
-      const all = () => {
+      const falls = () => {
         ctx?.abort("Durable Object's isolate exceeded its memory limit.");
         return new Promise<never>(() => {});
       };
-      return { bind: () => ({ all }) } as unknown as D1PreparedStatement;
+      return {
+        bind: () => ({ all: falls, run: falls }),
+      } as unknown as D1PreparedStatement;
     });
     return seen;
   }
@@ -615,6 +624,34 @@ describe("执行不了", () => {
     await waits(id);
     seen.falls = false;
     await sweeps(id, 60);
+    await done(id);
+    expect(await failures(id)).toEqual([]);
+    expect(await amounts(id)).toEqual([12]);
+  });
+
+  it("counts none of the runs lost before 维护模式, should the next be lost too", async () => {
+    const user = await actor();
+    const id = await opened(GIVES);
+    await join(id, user);
+    await submit(id, user, "add 7");
+    await pastDeadline(id);
+    const seen = fallen();
+    for (const minutes of [0, 1, 1]) await sweeps(id, minutes);
+    expect(seen.read).toBeGreaterThanOrEqual(3);
+    await setEnv(id, { MAINTENANCE_MODE: "true" });
+    clock.ahead += 30 * MINUTE;
+    // The runtime tries an alarm that fell again: run by hand, it does not.
+    await runInDurableObject(object(id), (_instance, state) =>
+      state.storage.setAlarm(Date.now()),
+    );
+    await alarm(id);
+    await setEnv(id, { MAINTENANCE_MODE: "false" });
+    // Before it has written down that its time starts over.
+    Object.assign(seen, { read: 0, at: "SET end_first_at = ?" });
+    await sweeps(id, 0);
+    expect(seen.read).toBe(1);
+    seen.falls = false;
+    await sweeps(id, 1);
     await done(id);
     expect(await failures(id)).toEqual([]);
     expect(await amounts(id)).toEqual([12]);
