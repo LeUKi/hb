@@ -62,7 +62,7 @@ judge.js 怎么写：
   - players：每人最多一项，提交的人自己也写在这里。每项 { id, add, settle, state, view, param, message, notify, last, timers, reminders, announce }，只有 id 必须写。只能写参加过、还没结算的人（没写 onUserJoin 的，提交过就算参加），写别人算出错。参加和提交时一次最多改本人和另外 ${HOOK_LIMITS.others} 人，onHongbaoEnd ${HOOK_LIMITS.endPeople} 人，别的 ${HOOK_LIMITS.people} 人。
   - add：给这个人加多少，整数分，可以是负数。settle: true：现在就结算，之后不能再提交。
   - 每人的 state：代码给这个人存的，最大 4 KB，只有代码看得到，下次在 player.state 里收到；处理提交时读不到别人的。每人的 view：只给这个人看的 { summary（最多 200 个字，显示在红包页“我的结果”上面）, data（最大 4 KB，给附带网页用）}，只写不读，以后要用的也放进 state。
-  - message：给这个人的一句话，纯文字，参加和提交时最多 ${HOOK_LIMITS.messageCharacters} 个字，别的函数最多 ${HOOK_LIMITS.longMessageCharacters} 个字。announce：一条动态，最多 100 个字，红包站在前面写上这个人的名字；参加和提交时只有本人那一项能写，别的函数一次最多 ${HOOK_LIMITS.announces} 条，多了算出错：几十个人可能同一分钟到期的，只给前 ${HOOK_LIMITS.announces} 个人写。
+  - message：给这个人的一句话，纯文字，参加和提交时最多 ${HOOK_LIMITS.messageCharacters} 个字，别的函数最多 ${HOOK_LIMITS.longMessageCharacters} 个字。announce：一条动态，最多 100 个字，红包站在前面写上这个人的名字；参加和提交时只有本人那一项能写，别的函数一次最多写进 ${HOOK_LIMITS.announces} 条，按 players 里写的先后，后面的丢掉，不算出错：几十个人可能同一分钟到期的，把值得大家看的排在前面。
   - param：这个人分享红包时链接后面带的 ?p=，1–64 个字母、数字、- 或 _；拉人来玩的玩法（帮砍、拼车）用它。
   - 最外层的 state：共用的，写了就整个换掉，最大 ${JUDGE_LIMITS.stateBytes / KB} KB，只有代码看得到。最外层的 view：公开数据 { summary, data }，没登录的人也看得到，summary 最多 200 个字，显示在红包页的“红包状态”里，data 最大 ${LIMITS.viewBytes / KB} KB；秘密别放进去。
   - end: true：执行完就结束红包，还没结算的人一起结算，没发完的照提前结束的规则退回。

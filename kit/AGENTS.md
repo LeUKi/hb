@@ -54,7 +54,7 @@
 | 参加 | 有人点「开」，或者在附带网页里点开始，每人一次 | `onUserJoin` | 记下这个人，发手牌，给这个人单独定时间；人满了就拒绝。不写它，第一次提交就算参加 |
 | 有人提交 | 在红包页上输入，或者网页替这个人提交 | `onUserSubmit` | 对答案，加减这个人的待结算，赢了就结算 |
 | 到了时间 | 定好的时间到了，没有人提交也执行 | `onHongbaoTimer`（整个红包）、`onUserTimer`（某一个人） | 揭晓，进下一回合；这个人超时了，扣一点 |
-| 外面有事 | 有人加注，或者你的后端推送来一件事 | `onHongbaoRaise`、`onBackendUserEvent`（替某个玩家提交）、`onBackendEvent`（关于整个红包） | 多给大家一点时间；关了网页的人也到账；比赛有了结果就发 |
+| 有人加注，或后端送来结果 | 有人往奖池里加了钱，或者你的后端有了结果，推送给红包站 | `onHongbaoRaise`、`onBackendUserEvent`（替某个玩家提交）、`onBackendEvent`（关于整个红包） | 多给大家一点时间；关了网页的人也到账；比赛有了结果就发 |
 | 结束 | 到了截止时间，或者红包作者提前结束 | `onHongbaoEnd` | 最后算一次：把剩下的分掉，没回来的人也有份 |
 | 发钱 | 红包站给每个人结算，没发完的退回 | 不用写代码 | 待结算是多少就发多少 |
 <!-- 红包的一生到这里 -->
@@ -74,7 +74,7 @@
 | 参加 | `onUserJoin`：玩家在网页里点“开始挖” | `onUserJoin`：玩家在网页里选一队。满 500 人就不让进，再给这个人写好能打开的提醒 |
 | 有人提交 | `onUserSubmit`：网页交来服务签的凭证，核对过就结算 | `onUserSubmit`：只用来补上后面的提醒。选了哪一格只发给后台，不交给红包站 |
 | 到了时间 | 不用写 | `onHongbaoTimer`：换掉红包页上那句话，定下一次。打完以后去后台取总账，一次加给所有人，同时结束红包；取不到，过几分钟再来 |
-| 外面有事 | `onBackendUserEvent`：挖完就关了网页的人，由服务替这个人交凭证。`onBackendEvent`：奖池分完、大家都到账了，服务来说可以结束 | 不用写，到了时间自己去取 |
+| 有人加注，或后端送来结果 | `onBackendUserEvent`：挖完就关了网页的人，由服务替这个人交凭证。`onBackendEvent`：奖池分完、大家都到账了，服务来说可以结束 | 不用写，到了时间自己去取 |
 | 结束 | `onHongbaoEnd`：问服务每个人挖到多少，还没领的一起加上 | `onHongbaoEnd`：没打完就结束了，让后台停下来，照现在的地图算一次 |
 | 一直连不上 | 30 秒后再问，3 分钟都不行，就给每个人写一句原因 | 一样，再把红包页上那句话也改掉 |
 <!-- 两个真的玩法到这里 -->
@@ -96,7 +96,7 @@
 | 有了结果私信大家，叫人回来 | `notices` 和 `notify: true` | 每条用掉对方 1 条微通知，参加时要先预留；要得越多，来的人越少，次数说不准的要 2–3 条就好 | `timed-guess` |
 | 到时间提醒一声，玩家自己挑要哪几次 | `reminders`，网页上用 `hb.remind()` 打开 | 只发私信，不执行代码；要有附带网页；每人最多 120 条 | `hot-potato` |
 | 格子、卡牌、按钮这样的画面 | 附带网页 `meta.page`，用红包站的 SDK | 只能在网页里玩的，再写 `meta.pageOnly` | `number-bomb` |
-| 大家都看得到进展和动态 | `view`、`announce` | 写进去就是公开的，答案别写；定时、结束时一次最多写 10 条动态，多了算出错 | `number-bomb` |
+| 大家都看得到进展和动态 | `view`、`announce` | 写进去就是公开的，答案别写；定时、结束时一次最多写进 10 条动态，后面的丢掉 | `number-bomb` |
 | 题目到那回合才公开 | 题目放在结束后公开的表格，返回 `reveal` | 只能越公开越多；例子用的是以前的写法，只看玩法，别照它的代码写 | `minority` |
 | 结束以前，红包作者也看不到大家提交了什么 | `meta.sealed: true` | 不能联网，也不能有后端 | `timed-guess` |
 | 有人提交时去外面问一句（AI、题库、你的后端） | `network` 和 `fetch()` | 提交要一个一个判，人多要排队 | 没有单独的例子 |
@@ -310,7 +310,7 @@ return {
 - 都可以不写，没写的不变；写了 `state`、`view` 就是整个换掉。什么都不改也要返回 `{}`。
 - 只能写参加过、还没结算的人，写别人算出错。没写 `onUserJoin` 的，提交过就算参加。
 - `message` 是纯文字，换行和连续空白会合成一个空格。
-- `announce` 是一条动态，最多 100 个字，网站在前面写上这个人的名字。处理提交时只有本人那一项能写；别的函数一次最多 10 条，**多了算出错，写在定时里就马上暂停领取**。几十个人可能同一分钟到期的，只给前 10 个人写，或者改写公开的 `view`。
+- `announce` 是一条动态，最多 100 个字，网站在前面写上这个人的名字。处理提交时只有本人那一项能写；别的函数一次最多写进 10 条，按 `players` 里写的先后，后面的丢掉，不算出错，加钱、`message` 和数据照样记。几十个人可能同一分钟到期的，把值得大家看的排在前面，或者改写公开的 `view`。
 - 整个返回最大 1 MB。给 500 人各写 3 KB 就超过了，超过一半测试会提醒。
 - `onHongbaoOpen` 不能写 `players` 和 `end`，写了会报错。
 - `onHongbaoEnd` 写了 `timer`、`timers`、`reminders` 会报错；`settle`、`notices`、`end` 写了不起作用，它执行完，所有人一起结算。
@@ -1000,7 +1000,7 @@ export const form = { page: "https://game.example.com/form" };
 
 ### 出错
 
-代码抛错、超时、返回不对（`add` 不是整数、写了没参加或已经结算的人、一次写了超过 10 条动态、`message` 太长、`param` 不合规则、`state` 转不成 JSON 或者超过大小），这一次什么都不改。接下来怎么样，看是哪个函数：
+代码抛错、超时、返回不对（`add` 不是整数、写了没参加或已经结算的人、`message` 太长、`param` 不合规则、`state` 转不成 JSON 或者超过大小），这一次什么都不改。接下来怎么样，看是哪个函数：
 
 | 哪里出错 | 会怎么样 |
 | --- | --- |
@@ -1927,7 +1927,7 @@ export async function onHongbaoEnd({ players, hongbao, canRetry }, tools) {
 
 每一步都要有 `expect`，里面写了什么才比什么，不一样的地方一起列出来。只想看能不能跑通，写 `"expect": {}`：
 
-- `player` 是参加或提交的这个人（`onBackendUserEvent` 也算），`people` 是按名字写的别人。到了时间、加注、结束、`onBackendEvent` 这几步没有提交的人，只写 `people`，不写 `player`。里面写哪个比哪个：`add`（代码写的）、`pending`（这一步以后的待结算，结算以后是 0）、`settled`（结算的金额，可以是 0，还没结算写 `null`）、`message` 或 `messageIncludes`（含这几个字；没说话写 `""`）、`notify`、`last`、`announce`（没有写 `""`）、`state` 或 `stateIncludes`（只比写了的键）、`view` 或 `viewIncludes`、`param`、`timers`（名字对应时间，没有在等的写 `null`）、`reminders`（能打开的提醒的 `key`，按时间先后）。
+- `player` 是参加或提交的这个人（`onBackendUserEvent` 也算），`people` 是按名字写的别人。到了时间、加注、结束、`onBackendEvent` 这几步没有提交的人，只写 `people`，不写 `player`。里面写哪个比哪个：`add`（代码写的）、`pending`（这一步以后的待结算，结算以后是 0）、`settled`（结算的金额，可以是 0，还没结算写 `null`）、`message` 或 `messageIncludes`（含这几个字；没说话写 `""`）、`notify`、`last`、`announce`（没有写 `""`，一次超过 10 条被丢掉的也是 `""`）、`state` 或 `stateIncludes`（只比写了的键）、`view` 或 `viewIncludes`、`param`、`timers`（名字对应时间，没有在等的写 `null`）、`reminders`（能打开的提醒的 `key`，按时间先后）。
 - 最外层是整个红包的：`state` 或 `stateIncludes`、`view` 或 `viewIncludes`、`timer`（真正会执行的时间，没有写 `null`）、`notices`、`reveal`（一共公开了几行）、`end`（这一步以后红包结束了没有，奖池占满了也算）。`onHongbaoEnd` 那一步不写 `timer`、`notices`、`end`。
 - `onUserJoin` 不让进的写 `refuse`，`onHongbaoEnd` 要再来一次的写 `retryAfter`，写了它就不写别的。
 - 代码返回协议以外的字段也算不通过。
@@ -2085,7 +2085,7 @@ export function onUserSubmit({ player }, tools) {
 - **一句口令的玩法也写了 `onUserJoin`**：要多点一次，还要多等两秒。
 - **用真随机决定结果**：`crypto.getRandomValues`、`crypto.randomUUID`、`node:crypto` 的 `randomBytes` 没法重放核对。用 `tools.random` 或 `tools.userRandom`。
 - **忘了限次数**：平台不限提交次数，靠猜的玩法要自己数着拒绝；做一次就加一次钱的，要记上次的时间，没到时间不给。
-- **给到期的每个人都写一条 `announce`**：一次超过 10 条算出错，定时里出错红包就暂停了。平时测试人少，测不出来，写一条十几个人同时到期的。
+- **给到期的每个人都写一条 `announce`**：一次只写进前 10 条，后面的丢掉，大家看到的就不全。要紧的排在前面，人多时改写公开的 `view`。
 - **数据写太大**：共用的 `state` 最大 64 KB，别把每次的输入原样全存进去。
 - **分回合的玩法**，把大家的选择堆在共用的 `state`、把题目抄进 `view`、倒数到 0 就当揭晓了、微通知要得比会发的多、私信把截止时间写在最后：都见“回合制、能跨天的玩法”。
 

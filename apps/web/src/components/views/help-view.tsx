@@ -58,7 +58,7 @@ const makeRoles: Role[] = [
     to: "/help/start",
     icon: Braces,
     title: "做玩法",
-    note: "自己写小游戏：定时揭晓、每人倒数",
+    note: "写小游戏：定时、倒数、提醒",
   },
   {
     to: "/help/points",
