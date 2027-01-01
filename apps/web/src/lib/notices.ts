@@ -448,8 +448,12 @@ export function useRemindForPage() {
             list,
             able: view?.able ?? 0,
             first: (count) => {
-              whole = Math.max(whole, need);
-              asked = list.slice(0, count).map(({ key }) => key);
+              // Not one that came due while the dialog was open.
+              const coming = list.filter(({ at }) => at > Date.now());
+              whole = Math.max(whole, need - (list.length - coming.length));
+              asked = (coming.length > 0 ? coming : list)
+                .slice(0, count)
+                .map(({ key }) => key);
             },
           },
           ...(failed && { error: watchWords.failed }),

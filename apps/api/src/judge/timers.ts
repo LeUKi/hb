@@ -133,7 +133,8 @@ export type TimerChanges = {
 /**
  * The 时间表 after a run. The people's go in as one list each way: as many
  * statements for 500 of them as for one. A reminder someone turned on stays
- * on whatever is written over it; a new one is theirs to turn on.
+ * on whatever is written over it; a new one is theirs to turn on. One due
+ * and not sent yet is still sent, though the code names it no more.
  */
 export function timerStatements(
   env: ApiBindings,
@@ -193,10 +194,12 @@ export function timerStatements(
       ? [
           env.DB.prepare(`DELETE FROM judge_timers WHERE activity_id = ?1 AND kind = 'reminder'
             AND user_id IN (SELECT value FROM json_each(?2))
-            AND json_array(user_id, key) NOT IN (SELECT json_array(json_extract(value, '$[0]'), json_extract(value, '$[1]')) FROM json_each(?3))`).bind(
+            AND json_array(user_id, key) NOT IN (SELECT json_array(json_extract(value, '$[0]'), json_extract(value, '$[1]')) FROM json_each(?3))
+            AND NOT (enabled = 1 AND due_at <= ?4)`).bind(
             activityId,
             JSON.stringify(reminded.map(({ userId }) => userId)),
             JSON.stringify(reminders),
+            now,
           ),
         ]
       : []),

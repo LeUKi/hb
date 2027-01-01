@@ -223,12 +223,13 @@ export async function turnReminders(
       continue;
     }
     // As many on as were counted: another turned on meanwhile takes its own.
+    // (+ has SQLite go by their own rows, not by everyone's still to come.)
     const turned = await env.DB.prepare(
       `UPDATE judge_timers SET enabled=1
        WHERE activity_id=?1 AND user_id=?2 AND kind='reminder' AND enabled=0
          AND (key, due_at) IN (SELECT value->>0, value->>1 FROM json_each(?3))
          AND (SELECT COUNT(*) FROM judge_timers o WHERE o.activity_id=?1 AND o.user_id=?2
-           AND o.kind='reminder' AND o.enabled=1 AND o.due_at>?4)=?5`,
+           AND o.kind='reminder' AND +o.enabled=1 AND o.due_at>?4)=?5`,
     )
       .bind(
         activityId,

@@ -942,6 +942,37 @@ test.describe("判定器微通知", () => {
     expect(state.reserved).toBe(2);
   });
 
+  test("弹窗开着时最近的一条已经到点：先打开的是它后面的几条，一条不少", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      reserved: 0,
+      free: 2,
+    });
+    state.judge = { ...state.judge, hooks: true, joins: true };
+    delete state.judge.wakeAt;
+    const soon = Date.now() + 8_000;
+    state.reminders = Array.from({ length: 5 }, (_, index) => ({
+      key: `r${index + 1}`,
+      at: index === 0 ? soon : lastDay.at + index * 1_800_000,
+      title: `第 ${index + 1} 回合`,
+      message: `第 ${index + 1} 回合快开始了。`,
+      on: false,
+    }));
+    const game = await openGame(page);
+    await expect.poll(() => game.me()).toMatchObject({ pending: "0.00" });
+    const all = game.remind(state.reminders.map(({ key }) => key));
+    const first = page.getByRole("button", { name: "先打开这 2 条" });
+    await expect(first).toBeVisible();
+    await page.waitForTimeout(Math.max(0, soon - Date.now()) + 100);
+    await first.click();
+    expect(await all).toMatchObject({ saved: true, on: true, missing: 2 });
+    expect(
+      state.reminders.filter(({ on }) => on).map(({ key }) => key),
+    ).toEqual(["r2", "r3"]);
+  });
+
   test("附带网页一次打开很多条提醒：不够时能先打开最近的几条，加了几条就跟着变；网页拿到还差几条", async ({
     page,
   }) => {

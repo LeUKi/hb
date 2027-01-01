@@ -516,6 +516,30 @@ describe("a reminder (docs/judge-hooks-design.md §5)", () => {
     expect(await notices(id)).toEqual([]);
   });
 
+  it("is still sent when it was due as the code wrote it off, and the next is not", async () => {
+    const user = await actor();
+    const id = await offering(
+      `[${one("a", "at + 3600000", "第一场")}, ${one("b", "at + 7200000", "第二场")}]`,
+      { does: ["{ players: [{ id: player.id, reminders: [] }] }"] },
+    );
+    await join(id, user);
+    await fill(user, `judge:${id}`, 2);
+    await turn(id, user, "a");
+    await turn(id, user, "b");
+    const [first] = (await read(id, user)).reminders;
+    clock.ahead += Number(first?.at) - Date.now() + 5;
+    await submit(id, user, "do 0");
+    await alarm(id);
+    await vi.waitFor(async () =>
+      expect((await notices(id)).map(({ subject }) => subject)).toEqual([
+        expect.stringContaining("第一场"),
+      ]),
+    );
+    clock.ahead += HOUR + MINUTE;
+    await alarm(id);
+    expect(await notices(id)).toHaveLength(1);
+  });
+
   it("is made good by the cron, not once an hour past, and by neither for whoever settled", async () => {
     const [user, late, gone] = [await actor(), await actor(), await actor()];
     const id = await offering(

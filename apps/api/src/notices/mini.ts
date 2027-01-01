@@ -1203,7 +1203,8 @@ export async function endSquareWaits(env: ApiBindings, now: number) {
 
 /**
  * How many kept for 判定器 go back at a time: a 红包 may have had 500 people
- * set aside 20 each, and they may want them for the next one.
+ * set aside a few each, and they may want them for the next one. At 120
+ * each it takes three hours.
  */
 const JUDGE_SWEEP = 5_000;
 
