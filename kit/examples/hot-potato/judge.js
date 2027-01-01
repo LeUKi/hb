@@ -4,13 +4,15 @@
 //
 // 用事件处理函数写的（见 AGENTS.md 的“写判定器”），没有自己的后端：
 // - onUserJoin 点「开」参加；onUserSubmit 把山芋扔给谁。
-// - onUserTimer 每个人自己的倒数，到时间网站自动执行。
+// - onUserTimer 每个人自己的倒数，到时间网站自动执行；网站停过机的，先补几分钟。
 // - onHongbaoRaise 有人加注，拿着山芋的人各多 1 分钟。
 // - onHongbaoEnd 结束时分剩下的。
 // 发山芋的规则只写一份（hand），上面几个函数都用它。
 // 金额都是整数，单位是分。
 
 const MINUTE = 60_000;
+/** 网站停过机，晚了 1 分钟以上才到这里：那段时间谁也扔不出去，再给 5 分钟。 */
+const GRACE = 5 * MINUTE;
 
 export const meta = {
   name: "烫手山芋",
@@ -197,7 +199,13 @@ export function onUserSubmit({ player, input, params, hongbao, state, now }) {
 export function onUserTimer(given, { random }) {
   const { timers, players, params, hongbao, state, now } = given;
   const writes = [];
-  for (const { player } of timers) {
+  const late = ({ due }) => now - due[0].at > MINUTE;
+  for (const { player } of timers.filter(late))
+    writes.push(
+      hand(state, player.id, now + GRACE, "网站停过机，多给你 5 分钟", hongbao),
+    );
+  const blown = timers.filter((one) => !late(one));
+  for (const { player } of blown) {
     delete state.holders[player.id];
     writes.push({
       id: player.id,
@@ -208,11 +216,11 @@ export function onUserTimer(given, { random }) {
     });
   }
   // 几个山芋同一分钟炸，一次执行里都落到别人手上；没人能接，就等下一个来的人。
-  const burnt = new Set(timers.map(({ player }) => player.id));
+  const burnt = new Set(blown.map(({ player }) => player.id));
   const free = players
     .map(({ id }) => id)
     .filter((id) => !burnt.has(id) && !(id in state.holders));
-  for (const id of random.shuffle(free).slice(0, timers.length))
+  for (const id of random.shuffle(free).slice(0, blown.length))
     writes.push(
       hand(state, id, until(now, params.hold), "炸完落到了你手上", hongbao),
     );

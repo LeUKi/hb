@@ -24,7 +24,7 @@ npm test
 - `npm test`：跑 `tests.json`，每条一行，`console` 的输出跟在下面。`npm test -- 名字` 只跑名字里含这几个字的。
 - `npm run check`：照网站部署时的规则查一遍，最后写“可以去网站部署了”或“还不能开放”，还有代码指纹，和网站上展开代码时显示的对得上。
 - `npm run simulate`：让 `simulate.json` 里的人依次来领，看每个人的待结算怎么变、钱怎么发出去，到了定好的时间就执行定时，给谁发微通知、公开了表格的前几行也写出来。`npm run simulate -- --seed 别的` 换一个种子，`--live` 让联网的请求真的发出去。
-- `npm run replay -- judge-records-xxx.json`：红包结束后，用网站上下载的完整记录逐条重放核对。
+- `npm run replay -- judge-records-xxx.json`：红包结束后，用网站上下载的完整记录逐条重放核对。重放以前先取最新的开发包，旧的可能会把对的说成不一致。
 - `npm run page`：本地的模拟器，看附带网页（`page/`）和 `judge.js` 配合起来是什么样。有宽屏、手机、多人三种布局，红包窗口和提示大致照网站，提交交给本地的 `judge.js` 跑。点“跳到下一次”马上执行下一次定时，要玩几天的玩法几分钟就能看完。
   - `npm run page -- examples/number-bomb`：打开一个例子。
   - `npm run page -- --local http://127.0.0.1:8800`：连上你电脑上跑着的后端。判定器联网去问的、后端推送过来的，在本地都能走通，签名规则和网站一样。写了 `backend` 的没有网页也能这样打开。

@@ -57,12 +57,21 @@ export const hongbao = {
  * @typedef {{ max: number, answer: number, tries: number, winners: number }} Guess
  */
 
-/** @param {import("../../judge").Params} params */
-export function check(params) {
-  const { max, answer } = /** @type {Guess} */ (params);
-  return answer > max
-    ? [{ key: "answer", message: `答案不能大于最大（${max}）` }]
-    : [];
+/**
+ * @param {import("../../judge").Params} params
+ * @param {{ total: number }} hongbao
+ */
+export function check(params, hongbao) {
+  const { max, answer, winners } = /** @type {Guess} */ (params);
+  const problems = [];
+  if (answer > max)
+    problems.push({ key: "answer", message: `答案不能大于最大（${max}）` });
+  if (winners > hongbao.total)
+    problems.push({
+      key: "winners",
+      message: `奖池不够 ${winners} 个人每人 0.01`,
+    });
+  return problems;
 }
 
 /** @type {import("../../judge").OnUserSubmit} */

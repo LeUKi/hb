@@ -283,6 +283,25 @@ describe("到账", () => {
     hub.stop();
   });
 
+  it("记下结束了、还没签好服务就停了的：回来补签，照样推送", async () => {
+    const { hub: making, db, now, pushed } = setup();
+    const hub = await making;
+    await gone(hub, db, "10001");
+    const row = db.run("hb1", "10001");
+    if (!row) throw new Error("没有这一局");
+    db.put({ ...row, voucher: null });
+    now.at += CLAIM_WAIT;
+    expect(db.open()).toEqual(["hb1"]);
+    await hub.sweep();
+    await settled();
+    expect(pushed).toHaveLength(1);
+    expect(parseVoucher(pushed[0].users[0].input)).toMatchObject({
+      id: "10001",
+      amount: 60,
+    });
+    hub.stop();
+  });
+
   it("玩到一半就走的：截止前 2 分钟收尾签好凭证，再过半分钟推送", async () => {
     const {
       hub: making,

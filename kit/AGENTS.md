@@ -432,7 +432,7 @@ export function onUserSubmit({ input, player, state, hongbao }) {
 
 提醒只到时间发一条私信，不执行代码，适合“开打前 10 分钟叫我”这种。由玩家自己挑，不用每一次都叫所有人。
 
-- 写在这个人那一项：`reminders: [{ key, at, title, message }]`。每次写都整个换掉，最多 120 条，多了只留时间最近的。`title` 是开关上的名字（最多 20 字），`message` 是私信里的话（最多 200 字）。
+- 写在这个人那一项：`reminders: [{ key, at, title, message }]`。每次写都整个换掉，最多留 120 条，多了只留时间最近的；一次写超过 500 条算返回不对。`title` 是开关上的名字（最多 20 字），`message` 是私信里的话（最多 200 字）。
 - **要玩家自己在附带网页上打开才会发**，代码不能替人打开。所以用提醒的玩法要有附带网页：用 `hb.reminders()` 读，用 `hb.remind(key, on)` 开关，几条一起写成 `hb.remind([key, key])`，见“SDK”。每打开一条用掉预留的 1 条微通知，不够时红包站会请对方补，几条一起也只问一次。
 - 已经打开的提醒，下一次写 `reminders` 时照样带上（`key` 不变）就还是打开的，时间和字可以改。已经发过的 `key` 再写一次，是一条新的提醒，要重新打开。
 - 30 天以后的提醒现在还打不开，因为微通知只有 30 天有效。
@@ -558,8 +558,11 @@ export function onHongbaoOpen({ hongbao }) {
 }
 
 /** @type {import("./judge").OnUserJoin} */
-export function onUserJoin({ player }) {
-  return { players: [{ id: player.id, message: "参加了" }] };
+export function onUserJoin({ player, state }) {
+  // 到时间一次最多写给 500 人，满了就不收
+  const joined = (state?.joined ?? 0) + 1;
+  if (joined > 500) return { refuse: "人满了" };
+  return { state: { joined }, players: [{ id: player.id, message: "参加了" }] };
 }
 
 /** @type {import("./judge").OnHongbaoTimer} */
@@ -624,12 +627,13 @@ export async function onHongbaoEnd({ players, canRetry }) {
 | 202 | 收下了，在排队或者正在执行；`status` 是 `waiting` 的，在等红包恢复发放 | 过几秒再问，不用重发 |
 | 200，`status: "done"` | 执行了，`results` 里写着每个人加减了多少、代码留的话，跳过了谁和原因 | 一般不用再做什么。`users` 的看一眼 `results`：有 `result` 是 `failed` 或 `unable` 的，这几条没有执行，改好数据，换一个编号只推送这几条 |
 | 200，`status: "failed"`，推送的是 `type` | 判定器报错，已经回滚，`error` 是原因 | **别自动重发**，连续出错 5 次红包会暂停领取。改好数据，换一个编号再推送 |
-| 200，`status: "failed"`，推送的是 `users` | 连着 5 条报错，后面的没有执行。**前面做完的已经算数** | **别整批重发**，前面的人会再得一份。改好数据，换一个编号，只推送 `results` 里 `failed`、`unable` 和 `skipped` 的 |
-| 200，`status: "stopped"` | 没做完，`reason` 写着是哪一种：`ended` 红包先结束了，`paused` 暂停了，`stopped` 后端停用了，`key` 签它的那把公钥撤下了，`full` 这个红包的执行记录存满了；`users` 的，已经做完的算数 | 停下。只有 `key` 的可以接着推：换一把还在用的钥匙签，换一个编号，`users` 的只推送 `results` 里 `failed`、`unable` 和 `skipped` 的 |
+| 200，`status: "failed"`，推送的是 `users` | 连着 5 条报错，后面的没有执行。**前面做完的已经算数** | **别整批重发**，前面的人会再得一份。改好数据，换一个编号，只推送 `results` 里 `failed`、`unable` 和 `skipped` 的。`skipped` 的没有 `id`，照 `index`（在你推送的 `users` 里是第几个，从 0 数）找 |
+| 200，`status: "stopped"` | 没做完，`reason` 写着是哪一种：`ended` 红包先结束了，`paused` 暂停了，`stopped` 后端停用了，`key` 签它的那把公钥撤下了，`full` 这个红包的执行记录存满了；`users` 的，已经做完的算数 | 停下。只有 `key` 的可以接着推：换一把还在用的钥匙签，换一个编号，`users` 的只推送 `results` 里 `failed`、`unable` 和 `skipped` 的（`skipped` 的照 `index` 找） |
 | 429 | 上一个事件还没做完，或者推送、查询得太勤（推送一分钟最多 10 次） | 等 `Retry-After` 写的秒数，编号不变 |
 | 401 | 签名没通过，`message` 写着哪里不对 | 重新签一张，编号不变 |
 | 503，或者没有回答 | 红包站在维护，或者读不到你的公钥 | 编号不变，隔 1、2、4 分钟再试，最长隔 1 小时 |
 | 400、413 | 判定器没声明后端，或者内容不对 | 改代码 |
+| 404 | 没有这个红包，或者还没开放；用 `GET` 问结果时，是没收到过这个事件，或者红包结束超过 7 天 | 先核对红包编号。推送了没收到回答、问结果是 404 的，用同一个编号、同样的内容再推送一次 |
 | 409 | 红包已结束、因为出错暂停了、后端被停用了、执行记录满了，或者编号用过了 | 停下，看 `code` |
 
 - **回答 202 不等于发了钱。** 推送以前先把事件存下来，记下编号，问到结果再划掉。后端中途重启，用同一个编号、同样的内容再发一遍就行。
@@ -663,8 +667,14 @@ export function onHongbaoOpen({ hongbao }) {
 }
 
 /** @type {import("./judge").OnUserJoin} */
-export function onUserJoin({ player }) {
-  return { players: [{ id: player.id, message: "参加了，写“大”或“小”" }] };
+export function onUserJoin({ player, state }) {
+  // 到时间一次最多写给 500 人，满了就不收
+  const joined = (state?.joined ?? 0) + 1;
+  if (joined > 500) return { refuse: "人满了" };
+  return {
+    state: { joined },
+    players: [{ id: player.id, message: "参加了，写“大”或“小”" }],
+  };
 }
 
 /** @type {import("./judge").OnUserSubmit} */
@@ -1005,8 +1015,8 @@ export const form = { page: "https://game.example.com/form" };
 | 哪里出错 | 会怎么样 |
 | --- | --- |
 | `onHongbaoOpen` | 红包开放不了 |
-| `onUserJoin`、`onUserSubmit` | 玩家看到“判定器出错了，这次没有判定，可以再提交一次。”，不算提交过。连续出错 5 次，红包暂停领取；中间成功一次就重新数 |
-| `onBackendUserEvent`、`onBackendEvent` | 和提交一起数，连续出错 5 次暂停领取 |
+| `onUserJoin`、`onUserSubmit` | 玩家看到“判定器出错了，这次没有判定，可以再提交一次。”，不算提交过。连续出错 5 次，红包暂停领取；中间成功一次就重新数。写了 `onHongbaoEnd` 或 `meta.sealed` 的，红包作者自己提交出错不算在这 5 次里 |
+| `onBackendUserEvent`、`onBackendEvent` | 和提交一起数，连续出错 5 次暂停领取。`users` 的一次推送里错几条都只算 1 次，连着错 5 条就停下，后面的不执行 |
 | `onUserTimer`、`onHongbaoTimer`、`onHongbaoRaise` | 马上暂停领取，因为没有人会再触发一次。超时、内存不够，或者这一次发过联网请求的，先再试 5 次 |
 | `onHongbaoEnd` | 不暂停，按已经记好的待结算发钱。超时、内存不够的先再试，最多 10 分钟 |
 
@@ -1060,7 +1070,7 @@ export const form = { page: "https://game.example.com/form" };
 - `await hb.submit(input)`：替看的人提交一次，同一个红包第一次会先问一次（和 `hb.identity()` 一起问）。判定了是 `{ judged: true, claimed, amount, unit, reply, added, pending, settled }`，这时 `hb.me()` 和 `hb.myView()` 已经是这次判定之后的，接着读就行；没判定是 `{ judged: false, reason, seconds, message }`，给玩的人看的话由网页自己写。
 - `await hb.join()`：替看的人参加，不用输入，判定器写了 `onUserJoin` 的红包（`hongbao.joins` 是 `true`）用它：没参加过（`hb.me()` 的 `joined` 是 `false`）先调它，再 `hb.submit()`。返回和 `hb.submit()` 一样，多两种原因：`refused` 是判定器不让参加，先显示 `message`；`already_joined` 是已经参加过了。
 - `await hb.fill(text)`：把内容填进指令框（换掉里面原来打的字），不提交，按提交的是看的人自己；所有红包都能用，直接领的红包没有指令框，回 `no_input`。
-- `await hb.me()`：看的人自己的情况：昵称和头像（`name`、`avatar`）、在这个浏览器里允许过这个网页没有（`allowed`，见“后端认人和读红包”的“网页这边”）、能不能参加、冷却到什么时候（`cooldownUntil`）、领到多少、待结算（`pending`）、结算了没有（`settled`）。红包结束时还没结算的人会一起结算，网页几秒内收到 `hb.on("me")`：在那以前写“正在发给你”，`settled` 是 `true` 了再写领到多少（`claim`，结算时是 0 则是 `null`）。还有 `joined`（参加过没有；判定器是用以前的写法写的就没有这两样）和 `timers`（判定器给这个人定的时间，`[{ key, at }]`，倒数照它画）。`await hb.myView()`：判定器写给看的人自己的数据。`await hb.mine(next)`：看的人自己的记录，一次 20 条。
+- `await hb.me()`：看的人自己的情况：昵称和头像（`name`、`avatar`）、在这个浏览器里允许过这个网页没有（`allowed`，见“后端认人和读红包”的“网页这边”）、能不能参加、冷却到什么时候（`cooldownUntil`）、领到多少、待结算（`pending`）、结算了没有（`settled`）。红包结束时还没结算的人会一起结算，网页几秒内收到 `hb.on("me")`：在那以前写“正在发给你”，`settled` 是 `true` 了再写领到多少（`claim`，结算时是 0 则是 `null`）。还有 `joined`（参加过没有）和 `timers`（判定器给这个人定的时间，`[{ key, at }]`，倒数照它画）。用以前的写法写的判定器，`joined` 是提交过没有，`timers` 总是 `[]`。`await hb.myView()`：判定器写给看的人自己的数据。`await hb.mine(next)`：看的人自己的记录，一次 20 条。
 - `await hb.people()`：所有参加过的人，`[{ id, name, avatar }]`，按参加的先后；`id` 同判定器里的 `player.id`，没有头像时 `avatar` 是 `null`。发红包的人自己也参加了时，那一项多一个 `sender: true`；没参加就不在里面，昵称和头像看 `hongbao.sender`，一直都有（模拟器里是“红包作者”）。没登录也有，不是代码判定红包时是 `[]`。选人（投票、送礼、指定对手）、画座位用它，不用让代码把名单写进公开数据；第几个人就是第几位，顺序不会变。有人提交时 `hb.on("hongbao")` 会收到新的 `judged`，那时再调一次，红包页只补新来的人。
 - `hb.now()`：按服务器校准过的当前时间（毫秒），倒计时用它。`await hb.login()`：在看的人点了按钮时请红包页弹出登录卡片。
 - `await hb.identity({ nonce })`：红包站签名的身份令牌，交给网页自己的后端验证，见“后端认人和读红包”。

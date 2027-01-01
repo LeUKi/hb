@@ -108,6 +108,51 @@ const open = {
 };
 const missing = () => new Response("没有这个页面", { status: 404 });
 
+/** 网页发来的一条消息 */
+async function heard(
+  ws: Bun.ServerWebSocket<WsData>,
+  msg: { t?: unknown; token?: unknown; i?: unknown },
+) {
+  const d = ws.data;
+  if (!hub || !auth) return;
+  switch (msg.t) {
+    // 认人：先要一个一次性的 nonce，网页拿它调 hb.identity()，把令牌交回来
+    case "nonce":
+      d.nonce = newNonce();
+      d.conn.send({ t: "nonce", nonce: d.nonce });
+      break;
+    case "auth": {
+      if (d.conn.who || typeof msg.token !== "string") return;
+      if (++d.tries > 5) return void ws.close(1008, "试太多次了");
+      const nonce = d.nonce;
+      d.nonce = null;
+      const r = await auth.verify(msg.token, nonce);
+      if ("why" in r) {
+        console.log(`令牌没通过：${r.why}`);
+        return d.conn.send({
+          t: "deny",
+          why: "没能确认你是谁，请重试。",
+          retry: true,
+        });
+      }
+      await hub.hello(d.conn, r.claims);
+      break;
+    }
+    case "play":
+      await hub.play(d.conn);
+      break;
+    case "flip":
+      await hub.flip(d.conn, msg.i);
+      break;
+    case "next":
+      await hub.next(d.conn);
+      break;
+    case "claimed":
+      hub.claimed(d.conn);
+      break;
+  }
+}
+
 const server = Bun.serve<WsData>({
   port: PORT,
   hostname: env.HOST || "127.0.0.1",
@@ -177,50 +222,14 @@ const server = Bun.serve<WsData>({
     async message(ws, raw) {
       const d = ws.data;
       if (!allow(d)) return void ws.close(1008, "太快了");
-      let msg: Record<string, unknown>;
+      // 谁都能连上来，发什么的都有：出了错记下来就好，不能让整个服务跟着退出
       try {
-        msg = JSON.parse(
+        const msg: unknown = JSON.parse(
           typeof raw === "string" ? raw : new TextDecoder().decode(raw),
         );
-      } catch {
-        return;
-      }
-      if (!hub || !auth) return;
-      switch (msg.t) {
-        // 认人：先要一个一次性的 nonce，网页拿它调 hb.identity()，把令牌交回来
-        case "nonce":
-          d.nonce = newNonce();
-          d.conn.send({ t: "nonce", nonce: d.nonce });
-          break;
-        case "auth": {
-          if (d.conn.who || typeof msg.token !== "string") return;
-          if (++d.tries > 5) return void ws.close(1008, "试太多次了");
-          const nonce = d.nonce;
-          d.nonce = null;
-          const r = await auth.verify(msg.token, nonce);
-          if ("why" in r) {
-            console.log(`令牌没通过：${r.why}`);
-            return d.conn.send({
-              t: "deny",
-              why: "没能确认你是谁，请重试。",
-              retry: true,
-            });
-          }
-          await hub.hello(d.conn, r.claims);
-          break;
-        }
-        case "play":
-          await hub.play(d.conn);
-          break;
-        case "flip":
-          await hub.flip(d.conn, msg.i);
-          break;
-        case "next":
-          await hub.next(d.conn);
-          break;
-        case "claimed":
-          hub.claimed(d.conn);
-          break;
+        if (msg && typeof msg === "object") await heard(ws, msg);
+      } catch (error) {
+        console.error(`这条消息没处理成：${error}`);
       }
     },
     close(ws) {

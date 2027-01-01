@@ -2,7 +2,7 @@
 // - 第 1 行是开放当天（北京时间）的题，往后一天一行；题目和答案结束后公开。
 // - 奖池按“题数 × 每天几份”平均分；答对就加钱并且马上结算。
 // - 当天的名额按已领记录（claims）里当天领的数；结算过的人不能再提交。
-// - 答错时回复里写着今天的题；每人最多答几次是参数，答满了就结算，没领到。
+// - 答错时回复里写着今天的题；每人最多答错几次是参数，到了就结算，没领到。当天发完了再来的不算。
 // 金额都是整数，单位是分。
 
 export const meta = {
@@ -34,7 +34,7 @@ export const params = [
   },
   {
     key: "tries",
-    label: "每人最多答几次",
+    label: "每人最多答错几次",
     type: "integer",
     min: 1,
     max: 20,
@@ -86,16 +86,17 @@ export function onUserSubmit(
   if (!row) return me({ message: "题都出完了" });
   if (claims.filter((claim) => dayOf(claim.at) === today).length >= perDay)
     return me({ message: `今天的 ${perDay} 份发完了，明天再来` });
-  if (player.attempts >= tries)
-    return me({ message: `已经答了 ${tries} 次，不能再答了` });
   if (tools.text.normalize(input) === tools.text.normalize(row.answer))
     return me({
       add: tools.money.even(questions.length * perDay),
       settle: true,
       message: "答对了！",
     });
+  // 答错几次自己数：player.attempts 把名额发完以后来的也算上
+  const wrong = (player.state?.wrong ?? 0) + 1;
   return me({
-    settle: player.attempts + 1 >= tries,
+    state: { wrong },
+    settle: wrong >= tries,
     message: `不对。今天的题：${row.question}`,
   });
 }

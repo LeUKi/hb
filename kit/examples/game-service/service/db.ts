@@ -82,8 +82,14 @@ export function openDb(path: string) {
   const owing = `voucher IS NOT NULL AND claimed_at IS NULL AND tries < ${PUSH_TRIES}`;
   const owed = db.prepare(`SELECT user_id, voucher FROM runs
     WHERE hongbao = ? AND ${owing} AND COALESCE(pushed_at, ended_at) <= ? ORDER BY ended_at LIMIT ?`);
+  // 有奖励，凭证却没签上：记下“结束了”以后、签好以前，服务停了
+  const bare =
+    "state = 'over' AND total > 0 AND voucher IS NULL AND claimed_at IS NULL";
+  const unsigned = db.prepare(
+    `SELECT * FROM runs WHERE hongbao = ? AND ${bare}`,
+  );
   const open = db.prepare(`SELECT DISTINCT hongbao FROM runs
-    WHERE (state = 'playing' OR (${owing})) AND hongbao NOT IN (SELECT hongbao FROM stopped)`);
+    WHERE (state = 'playing' OR (${bare}) OR (${owing})) AND hongbao NOT IN (SELECT hongbao FROM stopped)`);
   const pushed = db.prepare(
     "UPDATE runs SET tries = tries + 1, pushed_at = ? WHERE hongbao = ? AND user_id = ?",
   );
@@ -129,6 +135,10 @@ export function openDb(path: string) {
         user_id: string;
         voucher: string;
       }[];
+    },
+    /** 有奖励、凭证没签上的 */
+    unsigned(hongbao: string) {
+      return unsigned.all(hongbao) as RunRow[];
     },
     /** 还要照看的红包：有人在玩，或者有人没到账 */
     open() {

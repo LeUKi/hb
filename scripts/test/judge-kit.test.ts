@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   COMPATIBILITY_DATE,
   type CommandOptions,
@@ -1846,6 +1847,88 @@ describe("kit/examples", () => {
 
 // 游戏放在自己的服务上 (docs/kit-game-guide-design.md §5): the sample's
 // judge passes its own tests and check, takes 三方积分 and has no reminders.
+describe("kit/examples", () => {
+  it.each(["guess-number", "quiz", "timed-password"])(
+    "%s has enough for as many as may get some",
+    async (name) => {
+      const { check } = await import(
+        pathToFileURL(join(kitDir, "examples", name, "judge.js")).href
+      );
+      const params = { max: 100, answer: 42, winners: 501 };
+      expect(check(params, { total: 500 })).toEqual([
+        { key: "winners", message: "奖池不够 501 个人每人 0.01" },
+      ]);
+      expect(check({ ...params, winners: 500 }, { total: 500 })).toEqual([]);
+    },
+  );
+
+  it("game-service gives nobody more than the site pays one of LDC", async () => {
+    const { check } = await import(
+      pathToFileURL(join(kitDir, "examples/game-service/judge.js")).href
+    );
+    const params = { prize: 50_000, rounds: 2 };
+    const pool = { total: 500_000, step: "0.01" };
+    expect(check(params, { ...pool, unit: "LDC" })).toEqual([
+      {
+        key: "prize",
+        message: "每局奖励 × 每人几局是 1000.00 LDC，每人最多 800 LDC",
+      },
+    ]);
+    expect(check(params, { ...pool, unit: "🐟" })).toEqual([]);
+    expect(
+      check({ ...params, prize: 40_000 }, { ...pool, unit: "LDC" }),
+    ).toEqual([]);
+  });
+
+  it.each(["forum-guess", "game-service"])(
+    "%s reads the site's keys again once it is back",
+    async (name) => {
+      const { readSiteToken } = await import(
+        `${pathToFileURL(join(kitDir, "examples", name, "service/push.mjs")).href}?again`
+      );
+      const pair = await crypto.subtle.generateKey(
+        { name: "ECDSA", namedCurve: "P-256" },
+        true,
+        ["sign", "verify"],
+      );
+      const part = (value: unknown) =>
+        Buffer.from(JSON.stringify(value)).toString("base64url");
+      const site = "https://hb.example.com";
+      const self = "https://game.example.com";
+      const text = `${part({ alg: "ES256", kid: "k" })}.${part({
+        iss: `${site}/judge`,
+        aud: self,
+        exp: Date.now() / 1000 + 60,
+        hongbao: "h",
+      })}`;
+      const signature = await crypto.subtle.sign(
+        { name: "ECDSA", hash: "SHA-256" },
+        pair.privateKey,
+        Buffer.from(text),
+      );
+      const token = `${text}.${Buffer.from(signature).toString("base64url")}`;
+      const key = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      const answers = [
+        () =>
+          Response.json({ error: { code: "MAINTENANCE" } }, { status: 503 }),
+        () => {
+          throw new TypeError("fetch failed");
+        },
+        () => Response.json({ keys: [{ ...key, kid: "k" }] }),
+      ];
+      vi.stubGlobal("fetch", async () => answers.shift()?.());
+      try {
+        const read = () => readSiteToken(token, { site, self });
+        expect(await read()).toBeNull();
+        expect(await read()).toBeNull();
+        expect(await read()).toMatchObject({ hongbao: "h" });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+});
+
 describe("kit/examples/game-service", () => {
   it("passes npm test and npm run check with nothing to remind of", async () => {
     const dir = join(kitDir, "examples", "game-service");

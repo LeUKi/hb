@@ -203,8 +203,14 @@ let kept = { keys: [], at: 0 };
 async function siteKey(site, kid) {
   const known = () => kept.keys.find((one) => one.kid === kid);
   if (Date.now() - kept.at < (known() ? 10 : 1) * MINUTE) return known();
-  const response = await fetch(`${site}/api/page-identity/keys`);
-  const { keys } = await response.json();
-  kept = { keys, at: Date.now() };
+  try {
+    const response = await fetch(`${site}/api/page-identity/keys`, {
+      signal: AbortSignal.timeout(WAIT_MS),
+    });
+    const { keys } = await response.json();
+    if (Array.isArray(keys)) kept = { keys, at: Date.now() };
+  } catch {
+    // 红包站在维护、连不上：先用上次读到的，下一个请求再读
+  }
   return known();
 }

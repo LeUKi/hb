@@ -74,17 +74,17 @@
       "expect": { "player": { "message": "题都出完了", "settled": null } }
     },
     {
-      "name": "答满了",
+      "name": "前几天来晚了的不算，还能答",
       "hongbao": { "openedAt": "2026-10-24T09:00:00+08:00" },
-      "players": { "小明": { "attempts": 3 } },
+      "players": { "小明": { "attempts": 9 } },
       "who": "小明",
       "input": "4",
-      "expect": { "player": { "messageIncludes": "不能再答", "settled": null } }
+      "expect": { "player": { "settled": 2500 } }
     },
     {
-      "name": "答满了就结算，没领到",
+      "name": "错满了就结算，没领到",
       "hongbao": { "openedAt": "2026-10-24T09:00:00+08:00" },
-      "players": { "小明": { "attempts": 2 } },
+      "players": { "小明": { "attempts": 2, "state": { "wrong": 2 } } },
       "who": "小明",
       "input": "5",
       "expect": {

@@ -45,6 +45,22 @@ export const hongbao = {
 
 /** @typedef {{ passwords: string[], minutes: number, winners: number }} Timed */
 
+/**
+ * @param {import("../../judge").Params} params
+ * @param {{ total: number }} hongbao
+ */
+export function check(params, hongbao) {
+  const { winners } = /** @type {Timed} */ (params);
+  return winners > hongbao.total
+    ? [
+        {
+          key: "winners",
+          message: `奖池不够 ${winners} 个人每人 0.01`,
+        },
+      ]
+    : [];
+}
+
 /** @type {import("../../judge").OnUserSubmit} */
 export function onUserSubmit({ input, player, now, hongbao, params }, tools) {
   const { passwords, minutes, winners } = /** @type {Timed} */ (params);

@@ -82,9 +82,19 @@ const money = (hb, v) => {
   return `${(v * Number(step)).toFixed(digits)} ${hb.unit ?? "LDC"}`;
 };
 
+/** 用 LDC 商户发的红包，每人默认最多 800 LDC：超出的部分红包站加不上 */
+const MOST_LDC = 80_000;
+
 export function check(params, hb) {
-  return params.prize > hb.total
-    ? [{ key: "prize", message: "每局奖励不能超过奖池" }]
+  if (params.prize > hb.total)
+    return [{ key: "prize", message: "每局奖励不能超过奖池" }];
+  return hb.unit === "LDC" && most(params) > MOST_LDC
+    ? [
+        {
+          key: "prize",
+          message: `每局奖励 × 每人几局是 ${money(hb, most(params))}，每人最多 800 LDC`,
+        },
+      ]
     : [];
 }
 

@@ -516,6 +516,7 @@ describe("the examples of /help/code", () => {
       rounds: [{ question: "先吃甜的" }, { question: "先吃咸的" }],
     };
     const pick = (who: string, input: string) => ({ who, input, expect: {} });
+    const join = (who: string) => ({ hook: "onUserJoin", who, expect: {} });
     const won = (end: string) => ({
       message: `你选对了，加 0.50。${end}。上回合 A 2 人，B 1 人`,
       notify: true,
@@ -529,6 +530,9 @@ describe("the examples of /help/code", () => {
             open: true,
             expectOpen: { notices: 2, reveal: { rounds: 1 } },
             steps: [
+              join("小明"),
+              join("小红"),
+              join("小刚"),
               { who: "小明", input: "C", expect: { player: { state: null } } },
               pick("小明", "A"),
               pick("小红", "A"),
@@ -570,6 +574,8 @@ describe("the examples of /help/code", () => {
             hongbao: { total: 60 },
             open: true,
             steps: [
+              join("小明"),
+              join("小红"),
               pick("小明", "A"),
               pick("小红", "A"),
               {
@@ -577,6 +583,35 @@ describe("the examples of /help/code", () => {
                 expect: { end: true, people: { 小明: { settled: 30 } } },
               },
             ],
+          },
+          {
+            name: "下一回合来不及在截止以前揭晓",
+            hongbao: { endsAt: "2026-10-24T12:20:00+08:00" },
+            open: true,
+            steps: [
+              join("小明"),
+              pick("小明", "A"),
+              {
+                hook: "onHongbaoTimer",
+                expect: {
+                  end: true,
+                  people: {
+                    小明: {
+                      settled: 50,
+                      messageIncludes: "红包结束了",
+                      notify: true,
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          {
+            name: "满 500 人就不再收",
+            state: { round: 1, people: 500 },
+            hook: "onUserJoin",
+            who: "小明",
+            expect: { refuse: "人满了" },
           },
         ],
       }),

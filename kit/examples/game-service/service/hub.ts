@@ -244,19 +244,22 @@ export class Hub {
     row.reason = why;
     row.ended_at = this.now();
     this.o.db.put(row);
-    if (row.total > 0 && info && why !== "ended") {
-      row.voucher = await this.o.signer.sign({
-        openedAt: Date.parse(info.openedAt ?? ""),
-        id: row.user_id,
-        amount: row.total,
-      });
-      this.o.db.put(row);
-    }
+    if (row.total > 0 && info && why !== "ended") await this.sign(row, info);
     this.active
       .get(`${row.hongbao}:${row.user_id}`)
       ?.send({ t: "over", ...this.summary(row) });
     this.spread(row.hongbao); // 排行榜上从“在玩”变成“还没领”
     return row;
+  }
+
+  /** 签好领取凭证，存下来 */
+  private async sign(row: RunRow, info: HongbaoInfo) {
+    row.voucher = await this.o.signer.sign({
+      openedAt: Date.parse(info.openedAt ?? ""),
+      id: row.user_id,
+      amount: row.total,
+    });
+    this.o.db.put(row);
   }
 
   /** 分出去了一笔：告诉大家；分完了，还在玩的都结束 */
@@ -352,6 +355,7 @@ export class Hub {
       if (why === "ended") this.o.db.stop(id);
       if (why === "ended" || why === "closing") await this.stopAll(info, why);
       if (why === "ended" || info.paused) continue;
+      for (const row of this.o.db.unsigned(id)) await this.sign(row, info);
       // 不等它：推送要等结果，别的红包照常看
       void this.o.payouts.run(id).then((paid) => paid && this.spread(id));
     }

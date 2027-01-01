@@ -118,10 +118,10 @@ export const params = [
 const clock = (at) => new Date(at + 8 * 3_600_000).toISOString().slice(11, 16);
 
 /** 开始一回合：定下揭晓的时间，公开这一回合的题目 */
-const start = (round, from, total) => {
+const start = (round, from, total, people) => {
   const at = Math.ceil((from + ROUND) / 60_000) * 60_000;
   return {
-    state: { round, at },
+    state: { round, people },
     view: { summary: \`第 \${round} 回合，\${clock(at)} 揭晓\`, data: { round, at } },
     reveal: { rounds: round },
     timer: at,
@@ -130,7 +130,16 @@ const start = (round, from, total) => {
 };
 
 export function onHongbaoOpen({ now, params }) {
-  return start(1, now, params.rounds.length);
+  return start(1, now, params.rounds.length, 0);
+}
+
+export function onUserJoin({ player, state }) {
+  // 揭晓时一次最多改 500 人
+  if (state.people === 500) return { refuse: "人满了" };
+  return {
+    state: { ...state, people: state.people + 1 },
+    players: [{ id: player.id, message: \`参加了，第 \${state.round} 回合选 A 还是 B？\` }],
+  };
 }
 
 export function onUserSubmit({ input, player, state }) {
@@ -142,16 +151,20 @@ export function onUserSubmit({ input, player, state }) {
   });
 }
 
-export function onHongbaoTimer({ state: { round }, params, now, hongbao, players }) {
+export function onHongbaoTimer({ state: { round, people }, params, now, hongbao, players }) {
   const side = (pick) =>
     players.filter(({ state }) => state?.round === round && state.pick === pick);
   const [a, b] = [side("A"), side("B")];
   const won = a.length > b.length ? a : b.length > a.length ? b : [];
-  // 奖池快没了：不够每人 0.50 就平分剩下的，也不再开下一回合
+  // 奖池快没了：不够每人 0.50 就平分剩下的
   const add = Math.min(50, Math.floor(hongbao.unclaimed / (won.length || 1)));
   const total = params.rounds.length;
-  const last = round === total || hongbao.unclaimed - add * won.length < 50;
-  const next = last ? { end: true } : start(round + 1, now, total);
+  // 题目出完了、下一回合来不及在截止以前揭晓、剩下不到 0.50，就到这里结束
+  const last =
+    round === total ||
+    now + ROUND >= hongbao.endsAt ||
+    hongbao.unclaimed - add * won.length < 50;
+  const next = last ? { end: true } : start(round + 1, now, total, people);
   const then = last
     ? "红包结束了"
     : \`第 \${round + 1} 回合 \${clock(next.timer)} 前选：\${params.rounds[round].question}\`;
