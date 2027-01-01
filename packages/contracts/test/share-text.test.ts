@@ -53,6 +53,24 @@ describe("share text (05 §5), written to one rule", () => {
     );
   });
 
+  it.each([
+    ["type", "猜一个整数", "打开后在红包页输入。提示：猜一个整数"],
+    ["type", "", "打开后在红包页输入。"],
+    ["joinThenType", "报数", "打开后先参加，再在红包页输入。提示：报数"],
+    // Nothing is typed there: a 提示 left from before says nothing.
+    ["join", "报数", "打开后点一下就能参加。"],
+    ["page", "报数", "打开后在附带网页里玩。"],
+  ] as const)(
+    "says how one goes on with a 代码判定红包 (%s, %s)",
+    (goesOn, prompt, line) => {
+      const text = forumShareLink(
+        { ...activity, code: { goesOn, prompt } },
+        page,
+      );
+      expect(text.split("\n").at(-1)).toBe(`本红包由代码判定，${line}`);
+    },
+  );
+
   it("writes no emoji into a link's address, the path in the code block as it is", () => {
     // A community iOS client was reported to crash on a link with emoji
     // in it (2026-10-25); the site reads either form.

@@ -217,7 +217,9 @@ function CheckResult({ check }: { check: JudgeCheck }) {
       </Row>
       {check.problems.length === 0 && (
         <Row ok={loaded}>
-          代码能加载、导出了 judge
+          {check.declarations.hooks
+            ? `代码能加载、导出了 ${check.declarations.hooks.names.length} 个事件处理函数`
+            : "代码能加载、导出了 judge"}
           {check.loadProblem && (
             <span className="block text-xs break-all">{check.loadProblem}</span>
           )}
@@ -879,6 +881,7 @@ export function CodeStep({
   borrow,
   start,
   hint,
+  untyped,
 }: {
   form: FormState;
   update: Update;
@@ -915,6 +918,8 @@ export function CodeStep({
    * sender goes on — what comes next, as the params are no longer here.
    */
   hint?: string;
+  /** Nobody types into the 红包页's box (judge-issues.ts judgeTypes): no 提示 to write. */
+  untyped: boolean;
 }) {
   const navigate = useNavigate();
   const set = (key: "prompt") => (value: string) =>
@@ -1205,8 +1210,12 @@ export function CodeStep({
           code={form.judge.code}
         />
       )}
-      {/* Under the 判定器, once it is in: opening with it, not before. */}
-      <Reveal show={picked} className="min-w-0">
+      {/* Under the 判定器, once it is in: opening with it, not before. One
+          written for another 判定器 stays to be cleared. */}
+      <Reveal
+        show={picked && !(untyped && form.judge.prompt === "")}
+        className="min-w-0"
+      >
         <Field
           label="领取时的提示"
           htmlFor="hb-code-prompt"

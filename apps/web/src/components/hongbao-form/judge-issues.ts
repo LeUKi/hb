@@ -178,6 +178,22 @@ export function judgeRefusesPoints(
 }
 
 /**
+ * Whether those who come type into the 红包页's box, so that a 提示 over it
+ * is seen: not where all there is to do is 参加, nor in a 红包 played in its
+ * 附带网页 alone (docs/judge-hooks-design.md §2, §3; lib/judge-entry.ts).
+ */
+export const judgeTypes = (
+  declarations: JudgeDeclarations | null,
+  page: string | null,
+) => {
+  const hooks = declarations?.hooks;
+  return (
+    !hooks ||
+    (hooks.names.includes("onUserSubmit") && !(hooks.pageOnly && page))
+  );
+};
+
+/**
  * Whether a 代码判定 one's 判定器 takes 加注 (meta.raise, docs/
  * raise-design.md §10): 允许加注 shows only then. While its version's
  * declarations are not known, one already on stays on; the server asks

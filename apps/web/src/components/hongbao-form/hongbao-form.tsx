@@ -89,6 +89,7 @@ import {
   judgeIssuesOf,
   judgeRefusesPoints,
   judgeTakesRaises,
+  judgeTypes,
   paramsLineOf,
   triedHongbao,
 } from "./judge-issues";
@@ -1276,6 +1277,7 @@ export function HongbaoForm({
               pageProblem={pageProblem}
               borrow={borrow}
               start={start}
+              untyped={!judgeTypes(declarations, pageCarried)}
               hint={
                 startHint && !editing
                   ? hasParams

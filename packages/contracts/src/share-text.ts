@@ -55,8 +55,13 @@ const verbOf = (activity: Pick<ShareActivity, "draw">) =>
  */
 export function forumShareLink(
   activity: Pick<ShareActivity, "id" | "title"> & {
-    /** 代码判定红包: its sender's prompt, said under how to open it. */
-    codePrompt?: string;
+    /** 代码判定红包: how one goes on once it is open, said under how to. */
+    code?: {
+      /** In its 附带网页 alone, by 参加 alone, 参加 then typing, or typing. */
+      goesOn: "page" | "join" | "joinThenType" | "type";
+      /** Its sender's 提示, over the box where one types. */
+      prompt: string;
+    };
     /** 链接参数, after the path as `?p=` (liebian-design §1). */
     param?: string | null;
   },
@@ -68,13 +73,26 @@ export function forumShareLink(
     withLinkParam(activityPath(activity.id), activity.param),
     FENCE,
     howTo("打开红包", link),
-    ...(activity.codePrompt !== undefined
-      ? [
-          `本红包由代码判定，打开后在红包页输入。${activity.codePrompt ? `提示：${activity.codePrompt}` : ""}`,
-        ]
-      : []),
+    ...(activity.code ? [codeLine(activity.code)] : []),
   ].join("\n");
 }
+
+const GOES_ON = {
+  page: "在附带网页里玩",
+  join: "点一下就能参加",
+  joinThenType: "先参加，再在红包页输入",
+  type: "在红包页输入",
+};
+const codeLine = ({
+  goesOn,
+  prompt,
+}: {
+  goesOn: keyof typeof GOES_ON;
+  prompt: string;
+}) => {
+  const typed = goesOn === "type" || goesOn === "joinThenType";
+  return `本红包由代码判定，打开后${GOES_ON[goesOn]}。${typed && prompt ? `提示：${prompt}` : ""}`;
+};
 
 /** 发到社区 · 链接与口令: the path and the 口令, copied together. */
 export function forumShareWithPassword(

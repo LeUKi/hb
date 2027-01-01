@@ -25,6 +25,7 @@ import type {
   PasswordView,
   PublicView,
 } from "../../lib/hongbao";
+import { judgeEntry } from "../../lib/judge-entry";
 import type { PageShare } from "../../lib/overlay";
 import { openingLabel } from "../../lib/roster-time";
 import { sealGlyphs } from "../../lib/seal";
@@ -211,6 +212,18 @@ function shareOf(
   return asked?.text ? `${asked.text}\n${text}` : text;
 }
 
+/** How one goes on with a 代码判定红包 once it is open (lib/judge-entry.ts). */
+function codeOf({ judge, page }: HongbaoActivity) {
+  const entry = judgeEntry(judge, Boolean(page), false);
+  const goesOn =
+    entry === "join" && !judge?.joinOnly
+      ? "joinThenType"
+      : entry === "done"
+        ? "join"
+        : entry;
+  return { goesOn, prompt: judge?.prompt ?? "" } as const;
+}
+
 function shareTextOf(
   activity: HongbaoActivity,
   password: string | undefined,
@@ -233,7 +246,7 @@ function shareTextOf(
       return forumShareLink(
         {
           ...shared,
-          ...(activity.judge ? { codePrompt: activity.judge.prompt } : {}),
+          ...(activity.judge ? { code: codeOf(activity) } : {}),
           param: own,
         },
         link,
