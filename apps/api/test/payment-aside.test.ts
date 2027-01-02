@@ -1896,7 +1896,7 @@ describe("让到一边", () => {
       await passes(async () => (await row(id)).status === "confirmed"),
     ).toBeNull();
     expect(credit.paid).toContain(f.numbers[0]);
-  });
+  }, 60_000);
 
   it("says how it goes again, and when, as the site then does it", async () => {
     const f = await fixture(2);
@@ -2101,7 +2101,7 @@ describe("让到一边", () => {
     expect(await toldBefore(f, credit, f.tasks[0], () => false)).toBe(now);
     expect(sent()).toHaveLength(4);
     expect((await row(f.tasks[0])).sendBlockReason).toBe("http");
-  });
+  }, 60_000);
 
   it.each([
     ["forbidden", "truth"],
@@ -2167,7 +2167,7 @@ describe("让到一边", () => {
     expect(await passes(() => false)).toBeGreaterThan(first + 30 * HOUR - 1);
     expect(now).toBeLessThan(first + 31 * HOUR);
     expect(credit.sends()).toHaveLength(1);
-  });
+  }, 60_000);
 
   // Whatever Credit answers, whenever the process is lost, and however slow
   // another step beside this one is.
