@@ -509,19 +509,19 @@ function StateNoteBody({
         。不需要在这里操作。
       </Callout>
     );
+  const nextQuery = Date.parse(payment.nextQueryAt ?? "");
+  const checks =
+    nextQuery > Date.now()
+      ? `；下次核对约在${afterWord(clockLabel(nextQuery))}`
+      : "";
   const again = resendNote(payment);
-  if (again) {
-    const nextQuery = Date.parse(payment.nextQueryAt ?? "");
+  if (again)
     return (
       <Callout tone="warning" icon={Clock3} title={again.title ?? reason}>
         {again.text}
-        {payment.resend?.after === "unknown" && nextQuery > Date.now()
-          ? `；下次核对约在${afterWord(clockLabel(nextQuery))}`
-          : ""}
-        。
+        {payment.resend?.after === "unknown" ? checks : ""}。
       </Callout>
     );
-  }
   if (payment.status === "reconciling" || payment.unknownOutcome)
     return (
       <Callout
@@ -529,8 +529,7 @@ function StateNoteBody({
         icon={Clock3}
         title={reason ?? "付款结果不明，正在核对原订单。"}
       >
-        查清之前不会重新发送，不会重复付款
-        {nextAt ? `；下次核对约在${nextAt}` : ""}。
+        不会重复付款{checks}。
       </Callout>
     );
   if (payment.status === "pending" && merchant && !payment.reason)

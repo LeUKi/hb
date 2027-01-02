@@ -713,7 +713,7 @@ describe("a payment whose result is unknown", () => {
     for (const resend of [undefined, null])
       expect(last(resend)).toMatchObject({
         title: "结果核对中",
-        detail: "查清之前不会重新发送，不会重复付款",
+        detail: "系统会继续核对，不会重复付款",
       });
     expect(
       last({ after: "refused", needsFunds: false, at: null }),

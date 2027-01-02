@@ -66,6 +66,7 @@ test.describe("网站管理", () => {
       unknownOutcome: true,
     });
     let resend: PaymentResend | null = null;
+    let nextQuery = 60_000;
     await answer(page, "payments", () => list([item]));
     await answer(page, `payments/${item.id}`, () => {
       const detail = paymentDetail();
@@ -77,7 +78,8 @@ test.describe("网站管理", () => {
           reason: "checking_not_found",
           unknownOutcome: true,
           nextAction: "query" as const,
-          nextQueryAt: new Date(Date.now() + 60_000).toISOString(),
+          nextQueryAt: new Date(Date.now() + nextQuery).toISOString(),
+          nextSendAt: new Date(Date.now() - 3 * hour).toISOString(),
           resend,
         },
         payment: { ...detail.payment, ...item, nextAction: "query" as const },
@@ -88,9 +90,20 @@ test.describe("网站管理", () => {
       await openApp(page, `/admin/payments?id=${item.id}`);
       await expect(pane.getByText("结果核对中").first()).toBeVisible();
     };
-    const old = pane.getByText("查清之前不会重新发送");
+    const old = pane.getByText("系统会继续核对，不会重复付款");
     await open();
-    await expect(old).toHaveCount(2);
+    await expect(old).toBeVisible();
+    await expect(
+      pane.getByText(/^不会重复付款；下次核对约在(明天)? \d\d:\d\d。$/),
+    ).toBeVisible();
+    // Its next look-up is hours late: no time that is past.
+    nextQuery = -2 * hour;
+    await open();
+    await expect(
+      pane.getByText("不会重复付款。", { exact: true }),
+    ).toBeVisible();
+    await expect(pane.getByText("下次核对约在")).toHaveCount(0);
+    nextQuery = 60_000;
     resend = {
       after: "refused",
       needsFunds: false,

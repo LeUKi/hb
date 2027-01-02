@@ -388,8 +388,7 @@ export function paymentSteps(
       steps.push({
         at: lastQuery ?? latest,
         title: "结果核对中",
-        detail:
-          resendNote(payment)?.step ?? "查清之前不会重新发送，不会重复付款",
+        detail: resendNote(payment)?.step ?? "系统会继续核对，不会重复付款",
         tone: "now",
       });
       break;
