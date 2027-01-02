@@ -42,7 +42,10 @@ let now: number;
 beforeEach(async () => {
   await resetMerchantHistory(env.DB);
   vi.restoreAllMocks();
-  now = Date.now();
+  // The next 09:00 in Shanghai. Credit's day is over at midnight there, and in
+  // the evening its limit would hold a payment for fewer hours than these count.
+  const real = Date.now();
+  now = real + ((25 * HOUR - (real % (24 * HOUR))) % (24 * HOUR));
   idle = 0;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   vi.spyOn(console, "info").mockImplementation(() => {});

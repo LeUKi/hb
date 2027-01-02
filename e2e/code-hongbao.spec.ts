@@ -2417,9 +2417,12 @@ test.describe("代码判定红包", () => {
     const ground = (index: number) =>
       rows
         .nth(index)
-        .locator(".grid")
-        .first()
-        .evaluate((element) => getComputedStyle(element).backgroundColor);
+        .evaluate((row) =>
+          [...row.querySelectorAll("*")]
+            .map((element) => getComputedStyle(element).backgroundColor)
+            .find((color) => color !== "rgba(0, 0, 0, 0)"),
+        );
+    expect(await ground(1)).toBeTruthy();
     expect(await ground(0)).not.toBe(await ground(1));
     expect(await ground(1)).toBe(await ground(2));
     // A push changes the sentence and the line under it.
